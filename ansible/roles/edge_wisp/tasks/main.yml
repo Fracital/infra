@@ -118,7 +118,13 @@
 # loop on every edge at once. It prints no secret.
 - name: Check the installed holyWisp accepts this host's config (--check-config)
   ansible.builtin.command:
-    argv: ["{{ edge_wisp_dir }}/holywisp", --config, /etc/abulxt/holywisp.conf, --check-config]
+    argv:
+      [
+        "{{ edge_wisp_dir }}/holywisp",
+        --config,
+        /etc/abulxt/holywisp.conf,
+        --check-config,
+      ]
   changed_when: false
   check_mode: false
 

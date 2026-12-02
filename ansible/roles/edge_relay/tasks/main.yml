@@ -69,7 +69,7 @@
     done
   args:
     executable: /bin/bash
-  check_mode: false  # find only lists in check mode (the template drops the -exec)
+  check_mode: false # find only lists in check mode (the template drops the -exec)
   register: edge_openresty_worker_paths
   changed_when: edge_openresty_worker_paths.stdout | length > 0
 
