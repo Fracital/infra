@@ -1,0 +1,63 @@
+{# mailcow webmail/admin (MAILCOW_HOSTNAME) -> mailcow CT. Managed by Ansible #}
+{# (edge_relay role). Host-specific blocks beat the 00-edge-relay catch-all.   #}
+{# TLS via the shared auto-ssl store, gated by amph's abulxt-domains validator  #}
+{# (approves once the name's DNS resolves to an edge IP). mailcow runs          #}
+{# SKIP_LETS_ENCRYPT=y; the edge terminates public TLS and proxies to mailcow's #}
+{# own :443 (snakeoil, proxy_ssl_verify default off).                           #}
+server {
+    listen 80;
+    listen [::]:80;
+    server_name {{ mailcow_webmail_host }};
+
+    location /.well-known/acme-challenge/ {
+        content_by_lua_block {
+            auto_ssl_instance:challenge_server()
+        }
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+{% if edge_front_listen %}
+    listen unix:{{ edge_front_socket }};
+{% endif %}
+    http2 {{ 'on' if (openresty_http2 | default(false) | bool) else 'off' }};
+    server_name {{ mailcow_webmail_host }};
+
+    ssl_certificate_by_lua_block {
+        auto_ssl_instance:ssl_certificate()
+    }
+    ssl_certificate {{ openresty_auto_ssl_dir }}/fallback.crt;
+    ssl_certificate_key {{ openresty_auto_ssl_dir }}/fallback.key;
+
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers HIGH:!aNULL:!MD5;
+    ssl_prefer_server_ciphers on;
+
+    client_max_body_size 0;
+
+    location / {
+        proxy_pass https://{{ mailcow_origin_ip }};
+        proxy_http_version 1.1;
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $edge_scheme;
+        proxy_set_header Upgrade $ws_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        proxy_ssl_server_name on;
+        proxy_ssl_name $host;
+
+        proxy_read_timeout 1d;
+        proxy_send_timeout 1d;
+        proxy_connect_timeout 10s;
+        proxy_buffering off;
+    }
+}

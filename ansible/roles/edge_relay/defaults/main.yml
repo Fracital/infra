@@ -188,3 +188,10 @@ edge_local_cloudflared_tunnel: ""
 # addresses may connect, and only their X-Forwarded-For (its last address) or X-Real-IP is
 # believed.
 edge_front_peers: []
+
+# mailcow webmail/admin (conf.d/38-mailcow.conf, templates/mailcow-routes.conf.j2): the edge
+# terminates public TLS for mailcow_webmail_host via the shared auto-ssl store and proxies to the
+# mailcow container on the private network. mailcow runs SKIP_LETS_ENCRYPT=y so it does not compete
+# for the certificate. The server block only matches this name, so it is inert on other edges.
+mailcow_webmail_host: mail2.caan.edu
+mailcow_origin_ip: 172.16.5.66

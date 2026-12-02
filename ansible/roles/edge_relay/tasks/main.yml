@@ -397,6 +397,18 @@
     mode: "0644"
   notify: reload openresty
 
+# mailcow webmail/admin (mail2.caan.edu) proxied to the mailcow CT. The block
+# only matches mailcow_webmail_host, so it is harmless on edges that never see
+# that name. mailcow runs SKIP_LETS_ENCRYPT=y; the edge terminates public TLS.
+- name: Render mailcow webmail routes
+  ansible.builtin.template:
+    src: mailcow-routes.conf.j2
+    dest: "{{ openresty_conf_dir }}/conf.d/38-mailcow.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload openresty
+
 # krunk.io (KrunkNative) service hosts relayed straight to kru (README.md
 # "krunk.io routes"). krunkio_enabled false removes them again.
 - name: krunk.io routes
