@@ -213,3 +213,13 @@ webtransport-congestion-control = {{ holywisp_webtransport_congestion_control }}
 # One file per edge, never copied between them.
 webtransport-reset-key-file = {{ edge_wisp_dir }}/data/webtransport-reset.key
 {% endif %}
+{% if holywisp_transparent_domains | length > 0 %}
+
+# ---------------------------------------------------------------- transparent HTTP/S (0xE5)
+# Opt-in allowlist for Wisp v2 extension 0xE5 / stream type 0x04. Only listed hosts may use
+# transparent HTTP/S streams (bypassing WARP and stamping verified X-Real-IP); all other hosts
+# stay strictly end-to-end encrypted on normal TCP/UDP streams.
+{%   for d in holywisp_transparent_domains %}
+transparent-domain = {{ d }}
+{%   endfor %}
+{% endif %}

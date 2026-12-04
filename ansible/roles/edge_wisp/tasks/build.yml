@@ -20,7 +20,7 @@
 # actually pushing/restarting the relays (the rest of the role / play) is a
 # production mutation and is authorization-gated per AGENTS.md Hard rules.
 
-- name: Pick the container engine for the holyWisp build
+- name: Pick the build method for holyWisp (container engine or native Debian 13 toolchain)
   ansible.builtin.shell: |
     for t in {{ holywisp_container_tool if holywisp_container_tool | length > 0 else 'podman docker' }}; do
       if command -v "$t" >/dev/null 2>&1 && "$t" info >/dev/null 2>&1; then
@@ -28,7 +28,13 @@
         exit 0
       fi
     done
-    echo 'holyWisp build: no working container engine (podman or docker) on the controller' >&2
+    if grep -q 'VERSION_CODENAME=trixie' /etc/os-release 2>/dev/null \
+       && command -v cmake >/dev/null 2>&1 && command -v ninja >/dev/null 2>&1 \
+       && [ -f /usr/include/x86_64-linux-gnu/curl/curl.h ]; then
+      echo "native"
+      exit 0
+    fi
+    echo 'holyWisp build: no working container engine (podman or docker) and no native Debian 13 libcurl toolchain on the controller' >&2
     exit 1
   args:
     executable: /bin/bash
@@ -58,7 +64,7 @@
 
 - name: Set the output binary path
   ansible.builtin.set_fact:
-    holywisp_binary: "{{ holywisp_build_dir }}/holywisp-{{ holywisp_commit.stdout }}-linux-amd64-static"
+    holywisp_binary: "{{ holywisp_build_dir }}/holywisp-{{ holywisp_commit.stdout }}-linux-amd64-curl"
   run_once: true
 
 - name: Check whether this commit is already built
@@ -71,7 +77,7 @@
 
 # Image layers are cached by the engine; this only costs time the first time
 # (or after the Containerfile changes) and only when a binary is missing.
-- name: Build the holyWisp build image (Debian 12 toolchain)
+- name: Build the holyWisp build image (Debian 13 toolchain)
   ansible.builtin.command:
     argv:
       - "{{ holywisp_engine.stdout }}"
@@ -81,29 +87,32 @@
       - -f
       - "{{ role_path }}/files/holywisp-build.Containerfile"
       - "{{ role_path }}/files"
-  when: not holywisp_built.stat.exists
+  when: not holywisp_built.stat.exists and holywisp_engine.stdout != 'native'
   check_mode: false
   delegate_to: localhost
   run_once: true
 
-# No bind mounts: the source goes in as a tar stream on stdin and the binary
-# comes back on stdout, so this works the same with rootless podman, with a
-# docker daemon that runs in its own mount namespace (bind mounts of $HOME
-# show up empty there), and without uid mapping or SELinux labels. The build
-# tree lives in the container's /tmp, so no CMake cache from the controller
-# leaks in. cmake's own output goes to stderr; stdout carries only the binary.
-- name: Build holyWisp (Release, fully static) in the container
+- name: Build holyWisp (Release, with libcurl)
   ansible.builtin.shell: |
     set -euo pipefail
     out={{ holywisp_binary | quote }}
-    tar -C {{ holywisp_build_dir | quote }} -c src | {{ holywisp_engine.stdout }} run --rm -i {{ holywisp_build_image | quote }} \
-      bash -euc '
-        tar -x -C /tmp
-        cmake -S /tmp/src -B /tmp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DHW_BUILD_TESTS=OFF \
-          -DCMAKE_EXE_LINKER_FLAGS=-static -DHW_VERSION_SUFFIX=+{{ holywisp_commit.stdout }} >&2
-        cmake --build /tmp/build --target holywisp-bin >&2
-        cat /tmp/build/holywisp
-      ' > "$out.tmp"
+    if [ {{ holywisp_engine.stdout | quote }} = "native" ]; then
+      tmp=$(mktemp -d)
+      trap 'rm -rf "$tmp"' EXIT
+      cmake -S {{ holywisp_build_dir | quote }}/src -B "$tmp/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DHW_BUILD_TESTS=OFF -DHW_TRANSPARENT_CURL=ON -DHW_VERSION_SUFFIX=+{{ holywisp_commit.stdout }} >&2
+      cmake --build "$tmp/build" --target holywisp-bin >&2
+      cp "$tmp/build/holywisp" "$out.tmp"
+    else
+      tar -C {{ holywisp_build_dir | quote }} -c src | {{ holywisp_engine.stdout }} run --rm -i {{ holywisp_build_image | quote }} \
+        bash -euc '
+          tar -x -C /tmp
+          cmake -S /tmp/src -B /tmp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DHW_BUILD_TESTS=OFF \
+            -DHW_TRANSPARENT_CURL=ON -DHW_VERSION_SUFFIX=+{{ holywisp_commit.stdout }} >&2
+          cmake --build /tmp/build --target holywisp-bin >&2
+          cat /tmp/build/holywisp
+        ' > "$out.tmp"
+    fi
     test -s "$out.tmp"
     chmod 0755 "$out.tmp"
     mv "$out.tmp" "$out"

@@ -170,7 +170,10 @@ holywisp_repo: https://github.com/Fracital/holyWisp.git
 # 2026-12-02 bumped to 30369ac: fixes a worker spinning on failed splice(2) calls when a relay
 # pipe runs out of slots (MTU-sized segments to a slow client; 14M splice/s on a production box
 # at 4e7c1d4 and 1f061b0), and 384 KiB frames from a worker that is 75% busy or more.
-holywisp_ref: 30369acb44b44cac1989252a349e870152f54b92
+# 2026-12-03 bumped to eb602b6: adds opt-in transparent HTTP/S streams (Wisp v2 extension 0xE5,
+# stream type 0x04) with pooled upstream HTTP/3, HTTP/2, and HTTP/1.1 via libcurl, WARP bypass,
+# SSRF IP pinning, and server-side X-Real-IP stamping.
+holywisp_ref: eb602b6fb51791fa1578e693298ba09afd60d324
 # Controller cache for both sources: built binaries, npm downloads, and the
 # per-host configs tasks/verify.yml checks.
 holywisp_build_dir: "{{ lookup('env', 'HOME') }}/.cache/abulxt/holywisp"
@@ -178,7 +181,10 @@ holywisp_build_dir: "{{ lookup('env', 'HOME') }}/.cache/abulxt/holywisp"
 # daemon answers on the controller.
 holywisp_container_tool: ""
 # Local tag of the build image (roles/edge_wisp/files/holywisp-build.Containerfile).
-holywisp_build_image: abulxt-holywisp-build:bookworm
+holywisp_build_image: abulxt-holywisp-build:trixie
+# Hostnames allowed to use transparent HTTP/S streams (Wisp v2 extension 0xE5, stream type 0x04).
+# Empty = extension disabled and all normal traffic stays end-to-end encrypted.
+holywisp_transparent_domains: []
 
 # Relay URL path segment that precedes the gate key in the public route, so it
 # is not literally /wisp/ (used by roles/edge_relay/templates/byod-edge.conf.j2).

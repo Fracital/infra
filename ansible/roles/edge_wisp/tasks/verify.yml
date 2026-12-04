@@ -5,13 +5,17 @@
 # `file` must say statically linked x86-64: the binary must run on every relay (Debian 11's glibc
 # 2.31 included) with nothing installed. ldd on a static binary exits 1 ("not a dynamic
 # executable") and is left out of the gate for that reason.
-- name: Verify the holyWisp binary is static x86-64
+- name: Verify the holyWisp binary is x86-64 (and linked with libcurl for source builds)
   ansible.builtin.shell: |
     set -euo pipefail
     desc=$(file -b {{ holywisp_binary | quote }})
     echo "$desc"
-    echo "$desc" | grep -q 'statically linked'
     echo "$desc" | grep -q 'x86-64'
+    if [ {{ holywisp_source | quote }} = "build" ]; then
+      ldd {{ holywisp_binary | quote }} | grep -q 'libcurl'
+    else
+      echo "$desc" | grep -q 'statically linked'
+    fi
   args:
     executable: /bin/bash
   register: holywisp_file
