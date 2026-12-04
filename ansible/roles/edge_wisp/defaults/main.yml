@@ -170,10 +170,10 @@ holywisp_repo: https://github.com/Fracital/holyWisp.git
 # 2026-12-02 bumped to 30369ac: fixes a worker spinning on failed splice(2) calls when a relay
 # pipe runs out of slots (MTU-sized segments to a slow client; 14M splice/s on a production box
 # at 4e7c1d4 and 1f061b0), and 384 KiB frames from a worker that is 75% busy or more.
-# 2026-12-03 bumped to eb602b6: adds opt-in transparent HTTP/S streams (Wisp v2 extension 0xE5,
-# stream type 0x04) with pooled upstream HTTP/3, HTTP/2, and HTTP/1.1 via libcurl, WARP bypass,
-# SSRF IP pinning, and server-side X-Real-IP stamping.
-holywisp_ref: eb602b6fb51791fa1578e693298ba09afd60d324
+# 2026-12-04 bumped to db9aee7: fixes TCP urgent-data splice spin (R2), WAN over-parking (R3),
+# slow-client head-of-line delay (R4/R5), thttp response/request backpressure and hardening
+# (T1/T3-T9), reputation/wbuf memory bounds (L1/L2), UDP tail-drop (U1), and spin warnings (O1).
+holywisp_ref: db9aee74bade9eeb1f376ff26c0281028a28207c
 # Controller cache for both sources: built binaries, npm downloads, and the
 # per-host configs tasks/verify.yml checks.
 holywisp_build_dir: "{{ lookup('env', 'HOME') }}/.cache/abulxt/holywisp"
