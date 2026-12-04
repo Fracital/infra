@@ -34,6 +34,7 @@ const guests = [
 	['ct', 213, 'amph', '172.16.5.3'],
 	['ct', 216, 'terp', '172.16.5.62'],
 	['ct', 218, 'devbox', '172.16.5.217'],
+	['ct', 221, 'kewl', '172.16.5.221'],
 	['vm', 9000, 'debian-template', null],
 	['vm', 9001, 'ubuntu-template', null],
 ];

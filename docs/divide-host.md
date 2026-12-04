@@ -43,23 +43,24 @@ authorization, like any other live host (AGENTS.md "Servers").
 
 ## Guests on vmbr1
 
-| Address      | Guest                 | What                                                                                                       |
-| ------------ | --------------------- | ---------------------------------------------------------------------------------------------------------- |
-| 172.16.5.1   | divide                | gateway, NAT, its own ACME client (`divide.eli.gift`)                                                      |
-| 172.16.5.3   | amph (CT 213)         | abulxt origin (`[origin]`), was VM 113                                                                     |
-| 172.16.5.10  | edge (CT 201)         | the only abulxt edge (`[wisp_edge]`, `host_vars/edge.yml`)                                                 |
-| 172.16.5.11  | wg                    | WireGuard, udp 51820                                                                                       |
-| 172.16.5.47  | kru                   | KrunkNative central node (krunk.io origin)                                                                 |
-| 172.16.5.48  | blockshooter (CT 202) | blockshooter relay (`[bs_ct_divide]`)                                                                      |
-| 172.16.5.62  | terp (CT 216)         | Fracital origin, was VM 116 (moved from meal 2026-11-16)                                                   |
-| 172.16.5.64  | chat                  | estro.help backend (`host_vars/amph.yml` `estro_upstream`)                                                 |
-| 172.16.5.78  | giftshop (VM 111)     | destroyed 2026-11-18 (see "giftshop: retired" below)                                                       |
-| 172.16.5.79  | holy (CT 205)         | holyunb.locker site (website2 :8080), was VM 127                                                           |
-| 172.16.5.94  | kn (CT 203)           | KrunkNative game servers (`[kn_ct_divide]`)                                                                |
-| 172.16.5.206 | fg (CT 206)           | Flying Gorilla game API (fg-api :8787), from giftshop 2026-11-17                                           |
-| 172.16.5.208 | ci (CT 208)           | all GitHub Actions runners: PR CI, builds and deploys (`docs/divide-ci-runner.md`)                         |
-| 172.16.5.217 | devbox (CT 218)       | development container; XRDP :3389 from vmbr1 only, no port forward; tcp 8317, 8318 to chat's cli-proxy-api |
-| (tap101i0)   | mull (VM 101)         | may only talk to chat and amph (bridge firewall below)                                                     |
+| Address      | Guest                 | What                                                                                                            |
+| ------------ | --------------------- | --------------------------------------------------------------------------------------------------------------- |
+| 172.16.5.1   | divide                | gateway, NAT, its own ACME client (`divide.eli.gift`)                                                           |
+| 172.16.5.3   | amph (CT 213)         | abulxt origin (`[origin]`), was VM 113                                                                          |
+| 172.16.5.10  | edge (CT 201)         | the only abulxt edge (`[wisp_edge]`, `host_vars/edge.yml`)                                                      |
+| 172.16.5.11  | wg                    | WireGuard, udp 51820                                                                                            |
+| 172.16.5.47  | kru                   | KrunkNative central node (krunk.io origin)                                                                      |
+| 172.16.5.48  | blockshooter (CT 202) | blockshooter relay (`[bs_ct_divide]`)                                                                           |
+| 172.16.5.62  | terp (CT 216)         | Fracital origin, was VM 116 (moved from meal 2026-11-16)                                                        |
+| 172.16.5.64  | chat                  | estro.help backend (`host_vars/amph.yml` `estro_upstream`)                                                      |
+| 172.16.5.78  | giftshop (VM 111)     | destroyed 2026-11-18 (see "giftshop: retired" below)                                                            |
+| 172.16.5.79  | holy (CT 205)         | holyunb.locker site (website2 :8080), was VM 127                                                                |
+| 172.16.5.94  | kn (CT 203)           | KrunkNative game servers (`[kn_ct_divide]`)                                                                     |
+| 172.16.5.206 | fg (CT 206)           | Flying Gorilla game API (fg-api :8787), from giftshop 2026-11-17                                                |
+| 172.16.5.208 | ci (CT 208)           | all GitHub Actions runners: PR CI, builds and deploys (`docs/divide-ci-runner.md`)                              |
+| 172.16.5.217 | devbox (CT 218)       | development container; XRDP :3389 from vmbr1 only, no port forward; tcp 8317, 8318 to chat's cli-proxy-api      |
+| 172.16.5.221 | kewl (CT 221)         | kewl dev server (`k.eli.gift`: nginx :80, api :3001, staff :3101, realtime :2567, voice :2568, postgres, redis) |
+| (tap101i0)   | mull (VM 101)         | may only talk to chat and amph (bridge firewall below)                                                          |
 
 Ansible reaches the guests with `ProxyJump root@91.199.82.174` (`group_vars/divide_guests.yml`).
 
