@@ -142,15 +142,15 @@ wisp_sites:
 auto_ssl_redis_port: 6379
 
 # The edges' shared Redis: lua-resty-auto-ssl's certificates and challenge tokens, and link
-# routing's linkroute:v1 (roles/edge_relay nginx.conf.j2). A dedicated Redis on terp.db (G-Core,
-# port 6380, requirepass, noeviction, AOF, firewalled to divide_public_ip, which every divide guest
-# leaves from). false rolls the edges back to amph's auto-ssl Redis above (abulxt_origin_ip,
-# auto_ssl_redis_port, auto_ssl_redis_password); RUNBOOK.md "Shared Redis on terp.db" has the order,
-# keys copied first. wisp.baby's live stats (wispbaby:*, lua/wispstats.lua and abulxt's collector) follow
-# the same switch since 2026-11-17, and with it true amph runs no Redis (roles/abulxt_origin stops it and
+# routing's linkroute:v1 (roles/edge_relay nginx.conf.j2). A dedicated Redis on terp.db (CT 219 on
+# divide at 172.16.5.65 since 2026-12-01, port 6380, requirepass, noeviction, AOF). false rolls the
+# edges back to amph's auto-ssl Redis above (abulxt_origin_ip, auto_ssl_redis_port,
+# auto_ssl_redis_password); RUNBOOK.md "Shared Redis on terp.db" has the order, keys copied first.
+# wisp.baby's live stats (wispbaby:*, lua/wispstats.lua and abulxt's collector) follow the same
+# switch since 2026-11-17, and with it true amph runs no Redis (roles/abulxt_origin stops it and
 # closes its port). auto_ssl_redis_password stays in the vault: wispstats_client_salt is derived from it.
 shared_redis_on_terp_db: true
-shared_redis_host: "80.93.219.21"
+shared_redis_host: "172.16.5.65"
 shared_redis_port: 6380
 # shared_redis_password: the vault (group_vars/all/secrets.yml, GitHub secret SHARED_REDIS_PASSWORD).
 edge_redis_host: "{{ shared_redis_host if shared_redis_on_terp_db | bool else abulxt_origin_ip }}"

@@ -384,7 +384,7 @@ test(
 			t.diagnostic(`auto: ${JSON.stringify(p)}`);
 			assert.equal(p.error, null);
 			assert.deepEqual(problems, []);
-			assert.equal(p.via, '· via WebTransport (QUIC)');
+			assert.equal(p.via, 'via WebTransport (QUIC)');
 			assert.match(
 				p.transport,
 				new RegExp(
@@ -416,7 +416,7 @@ test(
 			t.diagnostic(`websocket: ${JSON.stringify(p)}`);
 			assert.equal(p.error, null);
 			assert.deepEqual(problems, []);
-			assert.equal(p.via, '· via WebSocket');
+			assert.equal(p.via, 'via WebSocket');
 			assert.equal(p.transport, `WebSocket to ${wispUrl}`);
 			assert.ok(num(p.down) > 0 && num(p.up) > 0);
 			const n = await made();
@@ -459,7 +459,7 @@ test(
 				);
 				t.diagnostic(`fallback: ${JSON.stringify(p)}`);
 				assert.equal(p.error, null);
-				assert.equal(p.via, '· via WebSocket');
+				assert.equal(p.via, 'via WebSocket');
 				assert.match(
 					p.transport,
 					new RegExp(
@@ -531,7 +531,7 @@ test(
 				await cdp.send('Network.disable');
 				assert.equal(p.error, null);
 				assert.deepEqual(problems, []);
-				assert.equal(p.via, '· via WebTransport (QUIC)');
+				assert.equal(p.via, 'via WebTransport (QUIC)');
 				t.diagnostic(
 					`netflix: WebSockets: ${websockets.length} (Network domain), ${n.ws} (constructor); WebTransport sessions: ${n.wt}`,
 				);

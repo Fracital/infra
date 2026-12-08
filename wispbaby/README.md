@@ -11,15 +11,15 @@ holywisp.fracit.al.
 
 ## Layout
 
-| Path                | What                                                                                                                                                 |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `site/index.html`   | The page: markup and styles.                                                                                                                         |
-| `site/styles.css`   | Styles (light and dark).                                                                                                                             |
-| `site/app.js`       | UI: big number, mode switch, more info, settings. ES module.                                                                                         |
-| `site/speedtest.js` | Engine: Wisp v1 client over WebTransport or WebSocket, HTTP/1.1 over a Wisp stream, the fast.com algorithm. ES module, no dependencies.              |
-| `site/livestats.js` | Live stats maths: formatting, the graph's series window and stacked-area geometry. No DOM; `app.js` draws.                                           |
-| `site/favicon.svg`  | Icon.                                                                                                                                                |
-| `dev/serve.py`      | Local harness: serves `site/`, `/where`, made-up `/live`, `/live/history` and `/you`, `/speedtest/range/*`, and points the page at a local holyWisp. |
+| Path                  | What                                                                                                                                                 |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `site/index.html`     | The page: markup and styles.                                                                                                                         |
+| `site/styles.css`     | Styles (light and dark).                                                                                                                             |
+| `site/app.js`         | UI: big number, mode switch, more info, settings. ES module.                                                                                         |
+| `site/speedtest.js`   | Engine: Wisp v1 client over WebTransport or WebSocket, HTTP/1.1 over a Wisp stream, the fast.com algorithm. ES module, no dependencies.              |
+| `site/relay-graph.js` | Live stats maths: formatting, the graph's series window and stacked-area geometry. No DOM; `app.js` draws.                                           |
+| `site/favicon.svg`    | Icon.                                                                                                                                                |
+| `dev/serve.py`        | Local harness: serves `site/`, `/where`, made-up `/live`, `/live/history` and `/you`, `/speedtest/range/*`, and points the page at a local holyWisp. |
 
 The role copies `site/` to `/var/www/wispbaby/` on each box.
 

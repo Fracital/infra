@@ -5,7 +5,7 @@ import {
 	TRANSPORTS,
 	webtransportConfigUrl,
 } from './speedtest.js';
-import * as ls from './livestats.js';
+import * as ls from './relay-graph.js';
 
 const LIBCURL_BASE = 'https://cdn.jsdelivr.net/npm/libcurl.js@0.7.4/';
 const MODES = ['gcore', 'netflix'];
@@ -141,21 +141,8 @@ function modeFromHash() {
 
 // ---------- drawing ----------
 
-const PHASE_TEXT = {
-	servers: 'Finding servers',
-	download: 'Measuring download',
-	latency: 'Measuring latency',
-	upload: 'Measuring upload',
-};
-const MODE_TEXT = {
-	gcore: 'The wisp box is the test server',
-	netflix: "Netflix's servers, reached from the wisp box",
-};
-
 function setPhase(phase) {
 	body.dataset.phase = phase;
-	const p = PHASE_TEXT[phase];
-	$('route-caption').textContent = MODE_TEXT[mode] + (p ? `. ${p}` : '');
 }
 
 function setSpeed(bps) {
@@ -200,7 +187,7 @@ function drawTransport(t) {
 		fact.textContent = '…';
 		return;
 	}
-	via.textContent = ` · via ${TRANSPORT_TEXT[t.transport]}`;
+	via.textContent = `via ${TRANSPORT_TEXT[t.transport]}`;
 	via.hidden = false;
 	fact.replaceChildren(`${TRANSPORT_TEXT[t.transport]} to `);
 	const code = document.createElement('code');
@@ -597,7 +584,7 @@ if (location.hash && !modeFromHash()) {
 	}
 }
 
-// ---------- live stats (wispbaby/README.md "Live stats"; the maths is livestats.js) ----------
+// ---------- live stats (wispbaby/README.md "Live stats"; the maths is relay-graph.js) ----------
 
 const KEY_VIEW = 'wispbaby.liveView';
 const KEY_SPLIT = 'wispbaby.liveSplit';
