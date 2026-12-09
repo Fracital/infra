@@ -191,6 +191,17 @@ edge_static_sites:
     cache_map:
       - ["^/fg/Build/", "no-cache, must-revalidate"]
       - ["^/fg(?:/|$)", "no-store"]
+      - [
+          "^/pop/(?:resources|fonts|images|assets)/",
+          "public, max-age=604800, immutable",
+        ]
+      - ["^/pop/(?:Poptropica|sfs2x-api)\\.js$", "public, max-age=86400"]
+      - [
+          "^/pop/(?:index\\.html|loader\\.js|pop-shim\\.js|pop-config\\.json|shell\\.css)$",
+          "no-cache",
+        ]
+      - ["^/popc/(?:popc\\.wasm|popc\\.js)$", "public, max-age=3600"]
+      - ["^/popc/(?:index\\.html|pop-config\\.json)$", "no-cache"]
     redirects:
       - { at: /fg, code: 301, to: "https://pages.eli.gift/fg/" }
       - { at: /fg/api, code: 308, to: /fg/api/ }
