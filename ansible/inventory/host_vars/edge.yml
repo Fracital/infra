@@ -196,6 +196,7 @@ edge_static_sites:
       - { at: /fg/api, code: 308, to: /fg/api/ }
       - { at: /pop, code: 301, to: "https://pages.eli.gift/pop/" }
       - { at: /pop/api, code: 308, to: /pop/api/ }
+      - { at: /popc, code: 301, to: "https://pages.eli.gift/popc/" }
     proxies:
       - { at: "^~ /fg/api/", pass: "{{ pages_fg_api_pass }}" }
       - {
@@ -212,9 +213,11 @@ edge_static_sites:
     hidden:
       - '^/fg/(?:.*/)?\.'
       - '^/pop/(?:.*/)?\.'
+      - '^/popc/(?:.*/)?\.'
     apps:
       - /fg/
       - /pop/
+      - /popc/
     unity_prefixes:
       - /fg/
     unity_compressed: true
