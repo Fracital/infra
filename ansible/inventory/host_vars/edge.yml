@@ -200,7 +200,7 @@ edge_static_sites:
           "^/pop/(?:index\\.html|loader\\.js|pop-shim\\.js|pop-config\\.json|shell\\.css)$",
           "no-cache",
         ]
-      - ["^/popc/(?:popc\\.wasm|popc\\.js)$", "public, max-age=3600"]
+      - ["^/popc/(?:popc\\.wasm|popc\\.js)$", "no-cache, must-revalidate"]
       - ["^/popc/(?:index\\.html|pop-config\\.json)$", "no-cache"]
     redirects:
       - { at: /fg, code: 301, to: "https://pages.eli.gift/fg/" }
