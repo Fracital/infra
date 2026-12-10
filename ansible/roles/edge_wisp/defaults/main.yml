@@ -173,7 +173,11 @@ holywisp_repo: https://github.com/Fracital/holyWisp.git
 # 2026-12-04 bumped to db9aee7: fixes TCP urgent-data splice spin (R2), WAN over-parking (R3),
 # slow-client head-of-line delay (R4/R5), thttp response/request backpressure and hardening
 # (T1/T3-T9), reputation/wbuf memory bounds (L1/L2), UDP tail-drop (U1), and spin warnings (O1).
-holywisp_ref: db9aee74bade9eeb1f376ff26c0281028a28207c
+# 2026-12-10 bumped to f51b17d: multi-arch SIMD/crypto kernels (stitched ZMM VAES-GCM 15.97 GB/s,
+# AVX-512/AVX2/NEON unmask, SHA-NI/ARMv8 SHA, AVX-512VL BLAKE2b, 128-bit X25519/P-256), server/loop
+# hot-path optimizations (hot/cold stream split, freelists, zero-copy conn_recv_data, adaptive UDP
+# batching, Knuth map deletion, cached loop clock), and lazy dlopen libcurl (-59% RSS).
+holywisp_ref: f51b17dd1f2bd73e6fc44bfcc40db15da5d626bd
 # Controller cache for both sources: built binaries, npm downloads, and the
 # per-host configs tasks/verify.yml checks.
 holywisp_build_dir: "{{ lookup('env', 'HOME') }}/.cache/abulxt/holywisp"
