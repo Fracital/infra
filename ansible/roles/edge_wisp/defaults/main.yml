@@ -184,7 +184,9 @@ holywisp_repo: https://github.com/Fracital/holyWisp.git
 # 2026-12-11 bumped to 6adad4c: 8684c89 crashed a worker (SIGSEGV in the frame walk after the
 # zero-copy UDP batch) and wedged all three; also fixes connect-sweep timer buildup, EPOLLET
 # defer drops, io_uring short submits and the WebTransport settle loop.
-holywisp_ref: 6adad4c62cf84d849099a63a09ccb66a45b5e310
+# 2026-12-11 bumped to 2a233a3: frames left unhandled when a connection's reads paused (a client
+# waiting on a CONTINUE hung), and edge-triggered downloads stalling on a slot-limited pipe.
+holywisp_ref: 2a233a3d1b252e7844858224091cc0da5f30f230
 # Controller cache for both sources: built binaries, npm downloads, and the
 # per-host configs tasks/verify.yml checks.
 holywisp_build_dir: "{{ lookup('env', 'HOME') }}/.cache/abulxt/holywisp"
