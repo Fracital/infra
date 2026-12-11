@@ -186,7 +186,9 @@ holywisp_repo: https://github.com/Fracital/holyWisp.git
 # defer drops, io_uring short submits and the WebTransport settle loop.
 # 2026-12-11 bumped to 2a233a3: frames left unhandled when a connection's reads paused (a client
 # waiting on a CONTINUE hung), and edge-triggered downloads stalling on a slot-limited pipe.
-holywisp_ref: 2a233a3d1b252e7844858224091cc0da5f30f230
+# 2026-12-11 bumped to 996c01a: the virtual LAN (0xE6, holywisp_vlan), on top of 2a233a3's fixes
+# (a stall when reads pause mid-batch, edge-triggered downloads stalling on a full relay pipe).
+holywisp_ref: 996c01a79a85214d493b192b1118bba0583dbf7b
 # Controller cache for both sources: built binaries, npm downloads, and the
 # per-host configs tasks/verify.yml checks.
 holywisp_build_dir: "{{ lookup('env', 'HOME') }}/.cache/abulxt/holywisp"
@@ -299,6 +301,16 @@ holywisp_proxy_client_key_secret: >-
   {{ (vault_holywisp_client_key_master ~ '/' ~ inventory_hostname
       ~ ('' if holywisp_proxy_client_key_epoch | int <= 1 else '/' ~ holywisp_proxy_client_key_epoch | string))
      | hash('sha256') }}
+# holyWisp `vlan` (Wisp v2 extension 0xE6, docs/extensions.md in holyWisp): clients in one room of
+# the relay get a vIP each in 10.66.0.0/16 and open streams to each other through it, nothing
+# dialled; vibeOS uses it for LAN games (Minecraft "Open to LAN", Bedrock). Needs a holywisp_ref
+# with vlan. The edges turn it on in inventory/group_vars/edge.yml.
+holywisp_vlan: false
+# Per box, from the same vaulted master as the client keys under its own label, so the vault
+# holds nothing new. It keys player ids and the vIP a returning player gets: keep it stable, or
+# every player's vIP moves at the next restart.
+holywisp_vlan_id_secret: >-
+  {{ (vault_holywisp_client_key_master ~ '/vlan/' ~ inventory_hostname) | hash('sha256') }}
 # holyWisp `allow-direct-ip`: a CONNECT may name a literal IP instead of a hostname. Off
 # keeps every stream classifiable by name (edge-router.py waves literal IPs through as
 # clean, so this is the only place they are refused). The edges turn it on in

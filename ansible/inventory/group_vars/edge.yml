@@ -47,6 +47,9 @@ holywisp_webtransport_acme: true
 # Those streams bypass edge-router.py's adult/shady classification (it has no
 # name to look up), the public-unicast egress check still applies.
 holywisp_allow_direct_ip: true
+# The virtual LAN (holyWisp 0xE6): vibeOS players on holywisp.fracit.al see each other's LAN
+# games (Minecraft Java and Bedrock) through the relay. Off on amph.
+holywisp_vlan: true
 
 # --- Host firewall: vendored edge_firewall role (edge-firewall-contract v1) ---
 # README.md "Edge firewall". The same variables, in the same order, are set in

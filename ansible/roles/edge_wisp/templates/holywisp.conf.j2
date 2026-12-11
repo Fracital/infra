@@ -167,6 +167,14 @@ serve-webclient = {{ 'on' if holywisp_serve_webclient | bool else 'off' }}
 # name, but spelled out so the field is right wherever the page is opened from).
 webclient-wisp-url = {{ holywisp_webclient_wisp_url }}
 {% endif %}
+{% if holywisp_vlan | bool %}
+
+# ---------------------------------------------------------------- virtual LAN
+# Rooms of clients that see each other on 10.66.0.0/16 (holyWisp docs/extensions.md, 0xE6).
+# The secret keys player ids and returning players' vIPs: stable per box (holywisp_vlan_id_secret).
+vlan = on
+vlan-id-secret = {{ holywisp_vlan_id_secret }}
+{% endif %}
 {% if holywisp_webtransport | bool %}
 
 # ---------------------------------------------------------------- WebTransport
