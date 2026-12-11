@@ -177,7 +177,11 @@ holywisp_repo: https://github.com/Fracital/holyWisp.git
 # AVX-512/AVX2/NEON unmask, SHA-NI/ARMv8 SHA, AVX-512VL BLAKE2b, 128-bit X25519/P-256), server/loop
 # hot-path optimizations (hot/cold stream split, freelists, zero-copy conn_recv_data, adaptive UDP
 # batching, Knuth map deletion, cached loop clock), and lazy dlopen libcurl (-59% RSS).
-holywisp_ref: f51b17dd1f2bd73e6fc44bfcc40db15da5d626bd
+# 2026-12-10 bumped to 8684c89: io_uring SIOCOUTQ + AF_UNSPEC socket pool, zero-copy UDP sendmsg
+# + UDP_SEGMENT GSO + persistent recvmmsg batch, EPOLLET + direct inline syscalls, 16-byte SIMD
+# SwissTable hw_map, 64-stream slab arena, lazy 2 MiB bulk buffers, 32 KiB pass-through streaming,
+# Barrett clmul_reduce, stitched AVX-512 VAES-GCM 1-piece seal, and Release -O3 + LTO.
+holywisp_ref: 8684c897d75d7215528ef5c712b082d854b8f9f9
 # Controller cache for both sources: built binaries, npm downloads, and the
 # per-host configs tasks/verify.yml checks.
 holywisp_build_dir: "{{ lookup('env', 'HOME') }}/.cache/abulxt/holywisp"
