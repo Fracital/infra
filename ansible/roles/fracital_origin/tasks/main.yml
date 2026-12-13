@@ -155,6 +155,16 @@
     comment: abulxt edge
   loop: "{{ fracital_edge_subnets | product(fracital_edge_ports) | list }}"
 
+- name: Admit the edge fleet on tcp {{ fracital_domains_validator_port }} (/ask validator)
+  community.general.ufw:
+    rule: allow
+    proto: tcp
+    port: "{{ fracital_domains_validator_port }}"
+    from_ip: "{{ item }}"
+    comment: abulxt edge /ask
+  loop: "{{ fracital_edge_subnets }}"
+  when: fracital_domains_validator_enabled | default(false) | bool
+
 # dev.fracit.al: Cloudflare (origin rule to port 8443) -> divide tcp 8443 DNAT -> terp :8443. Only
 # Cloudflare's ranges (and the edge, above) reach it. The comment is not "Cloudflare", so the
 # cleanup below never matches these.
@@ -206,7 +216,7 @@
 
     - name: Edge path answers (token)
       ansible.builtin.uri:
-        url: https://127.0.0.1/
+        url: https://127.0.0.1/api/ping
         validate_certs: false
         headers:
           Host: "{{ fracital_health_host }}"
@@ -220,7 +230,7 @@
 
     - name: Cloudflare path answers
       ansible.builtin.uri:
-        url: http://127.0.0.1/
+        url: http://127.0.0.1/api/ping
         headers:
           Host: "{{ fracital_health_host }}"
         status_code: 200
