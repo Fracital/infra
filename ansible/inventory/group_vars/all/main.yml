@@ -17,8 +17,8 @@ divide_public_ip: "91.199.82.174"
 abulxt_origin_ip: "172.16.5.3"
 abulxt_origin_internal_port: 9080 # origin-internal listener on amph
 abulxt_domains_validator_port: 8822 # on-demand TLS /ask validator port
-# Host serving /ask for edge lua-resty-auto-ssl (flip to fracital_origin_ip at cutover).
-domains_validator_host: "{{ abulxt_origin_ip }}"
+# Host serving /ask for edge lua-resty-auto-ssl (migrated from amph to terp).
+domains_validator_host: "{{ fracital_origin_ip }}"
 
 # OpenResty layout (matches abulxt's deploy/openresty* conventions)
 openresty_prefix: /usr/local/openresty
