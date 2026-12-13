@@ -27,3 +27,7 @@ fracital_health_host: fracital.xyz
 fracital_origin_sysctl:
   net.ipv4.tcp_congestion_control: bbr
   net.ipv4.tcp_slow_start_after_idle: 0
+# On-demand TLS /ask domain validator proxy on terp (:8822 -> 127.0.0.1:8822).
+# Set true when cutting over domains_validator_host from amph to terp.
+fracital_domains_validator_enabled: false
+fracital_domains_validator_port: 8822

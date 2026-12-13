@@ -197,7 +197,7 @@ http {
             local httpc = http.new()
             httpc:set_timeout(800)
             local res, err = httpc:request_uri(
-                "http://{{ abulxt_origin_ip }}:{{ abulxt_domains_validator_port }}/ask?target=edge&domain=" .. domain,
+                "http://{{ domains_validator_host | default(abulxt_origin_ip) }}:{{ abulxt_domains_validator_port }}/ask?target=edge&domain=" .. domain,
                 { method = "GET" })
             if not res then
                 ngx.log(ngx.ERR, "domain validator unreachable for ", domain, ": ", tostring(err))

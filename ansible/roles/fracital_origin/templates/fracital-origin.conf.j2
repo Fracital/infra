@@ -100,3 +100,20 @@ server {
     }
 }
 {% endfor %}
+{% if fracital_domains_validator_enabled | default(false) | bool %}
+
+# On-demand TLS /ask validator for edge lua-resty-auto-ssl (only edge reaches :8822 via pve-firewall).
+server {
+    listen {{ fracital_domains_validator_port }};
+    listen [::]:{{ fracital_domains_validator_port }};
+    server_name _;
+
+    location / {
+        proxy_pass http://127.0.0.1:{{ fracital_domains_validator_port }};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_read_timeout 5s;
+        proxy_send_timeout 5s;
+    }
+}
+{% endif %}
