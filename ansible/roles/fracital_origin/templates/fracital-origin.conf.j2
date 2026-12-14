@@ -102,10 +102,9 @@ server {
 {% endfor %}
 {% if fracital_domains_validator_enabled | default(false) | bool %}
 
-# On-demand TLS /ask validator for edge lua-resty-auto-ssl (only edge reaches :8822 via pve-firewall).
+# On-demand TLS /ask validator for edge lua-resty-auto-ssl (only edge reaches :8822 via ufw).
 server {
-    listen {{ fracital_domains_validator_port }};
-    listen [::]:{{ fracital_domains_validator_port }};
+    listen {{ fracital_origin_ip }}:{{ fracital_domains_validator_port }};
     server_name _;
 
     location / {
