@@ -168,7 +168,7 @@ jobs:
       - name: Install build dependencies and Jinja2
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends cmake ninja-build gcc libcurl4-openssl-dev python3-jinja2
+          sudo apt-get install -y -q --no-install-recommends cmake ninja-build gcc libcurl4-openssl-dev libssl-dev python3-jinja2
 
       - name: Validate rendered edge configs with holywisp -t and holywisp -T
         run: bash scripts/check-holywisp-configs.sh

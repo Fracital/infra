@@ -41,7 +41,7 @@ TasksMax=512
 # ---- Sandbox (holyWisp upstream unit). Each line is load-bearing; review before relaxing. ----
 NoNewPrivileges=yes
 {% set edge_wisp_cap_mark = holywisp_udp_warp | bool and edge_wisp_manage_router and edge_warp_enabled | default(false) | bool and edge_warp_mode | default('kernel') == 'kernel' %}
-{% set edge_wisp_cap_bind = holywisp_webtransport | bool and holywisp_webtransport_port | int < 1024 %}
+{% set edge_wisp_cap_bind = (holywisp_webtransport | bool and holywisp_webtransport_port | int < 1024) or (holywisp_retire_openresty | default(false) | bool) %}
 {% set edge_wisp_caps = (['CAP_NET_ADMIN'] if edge_wisp_cap_mark else []) + (['CAP_NET_BIND_SERVICE'] if edge_wisp_cap_bind else []) %}
 {% if edge_wisp_cap_mark %}
 # UDP on WARP (holywisp_udp_warp), and with holywisp_tcp_direct the TCP dialled here (tcp-warp):

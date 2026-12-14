@@ -92,6 +92,8 @@
     group: "{{ edge_wisp_user }}"
     mode: "0640"
   loop: "{{ holywisp_edge_sites }}"
+  diff: false
+  no_log: true
   notify: reload edge wisp
 
 - name: Render /etc/holywisp/edge.env (KN_EDGE_NAME and KN_EDGE_TOKEN)

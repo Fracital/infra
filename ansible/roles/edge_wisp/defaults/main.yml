@@ -194,7 +194,10 @@ holywisp_repo: https://github.com/Fracital/holyWisp.git
 # `linkroute:v1` BYOD router, live rproxy with env expansion (`${KN_EDGE_NAME}`/`${KN_EDGE_TOKEN}`),
 # Cloudflare Real-IP, Rev.IQ, vendored Scramjet/Epoxy/Bare-Mux/Libcurl (`vendor-update`), and
 # 0-byte-overhead KrunkNative raw UDP mode (`krunk_raw_udp /knet/`) retiring net-bridge/wt+rtc.
-holywisp_ref: 43a9d74fdc6a77c003178b77dbc255405b8a1556
+# 2026-12-14 bumped to d14a5b9: wires OpenSSL 3.5 TCP :443 TLS 1.2/1.3 with dynamic SNI
+# backed by Redis (auto-ssl:<domain>:latest), TCP :80 ACME HTTP-01 + HTTPS redirect, and
+# TCP :8080 ClientHello SNI passthrough splitter so OpenResty can be fully retired on edges.
+holywisp_ref: d14a5b9c86e318efe6cf69c3a1ad476a16ecf91a
 # Controller cache for both sources: built binaries, npm downloads, and the
 # per-host configs tasks/verify.yml checks.
 holywisp_build_dir: "{{ lookup('env', 'HOME') }}/.cache/abulxt/holywisp"
@@ -556,7 +559,14 @@ holywisp_edge_sites:
   - wisp.baby.conf
   - abstract.conf
   - flyinggorilla.conf
+  - pages.eli.gift.conf
+  - vibeos.conf
+  - edge-services.conf
 holywisp_enabled_sites: "{{ holywisp_edge_sites }}"
+holywisp_http_port: 80
+holywisp_https_port: 443
+holywisp_stream_sni_port: 8080
+holywisp_retire_openresty: false
 holywisp_redis_ssl_db: 0
 holywisp_redis_ssl_key_prefix: "auto-ssl:"
 holywisp_redis_ssl_pubsub: "auto-ssl:invalidate"

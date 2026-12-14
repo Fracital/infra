@@ -5,5 +5,5 @@ FROM docker.io/library/debian:13
 RUN set -eux; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        gcc libc6-dev libcrypt-dev libcurl4-openssl-dev cmake ninja-build make file; \
+        gcc libc6-dev libcrypt-dev libcurl4-openssl-dev libssl-dev cmake ninja-build make file; \
     rm -rf /var/lib/apt/lists/*

@@ -1,0 +1,328 @@
+# Unified edge service routes retiring OpenResty on edge (CT 201):
+# - Plain-HTTP ACME forwards (divide.eli.gift, public_ip for blockshooter IP cert)
+# - systemya.fracit.al (static SPA + Fracital /api/, holt /room/, holy /v1/games/ and /cdn/)
+# - blockshooter.io, www.blockshooter.io, discord.blockshooter.io
+# - mc.abstracteducation.loan, mcpanel.abstracteducation.loan, mcnode.abstracteducation.loan
+# - mail2.caan.edu (mailcow webmail/admin)
+# - BYOD catch-all (_) with keyed Wisp relays and amph origin relay
+
+# --- Plain-HTTP ACME forwards (05-divide-acme.conf) ---
+server {
+    listen 80;
+    server_name divide.eli.gift;
+
+    location /.well-known/acme-challenge/ {
+        proxy_pass http://172.16.5.1:80;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+    }
+
+    location / {
+        return 301 https://$host:8006$request_uri;
+    }
+}
+
+server {
+    listen 80;
+    server_name {{ public_ip | default(divide_public_ip | default('91.199.82.174')) }};
+
+    location /.well-known/acme-challenge/ {
+        proxy_pass http://172.16.5.48:80;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+    }
+
+    location / {
+        return 404;
+    }
+}
+
+# --- systemya.fracit.al (37-static.conf) ---
+server {
+    listen 443;
+    server_name systemya.fracit.al;
+
+    site /var/www/systemya {
+        preset vite-spa;
+    }
+
+    location ^~ /_astro/ {
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+    }
+
+    location ^~ /api/ {
+        proxy_pass https://{{ fracital_origin_ip | default('172.16.5.62') }}:{{ fracital_origin_port | default(443) }};
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        client_max_body_size {{ fracital_client_max_body_size | default('100m') }};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header CF-Connecting-IP "";
+        proxy_set_header X-FRX-App "";
+        proxy_set_header X-FRX-Edge-Token "{{ fracital_origin_token | default('ci-placeholder') }}";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+
+    location ^~ /room/ {
+        proxy_pass http://{{ abulxt_origin_ip | default('172.16.5.3') }}:{{ abulxt_origin_internal_port | default(9080) }}/systemya/;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        client_max_body_size 64k;
+        proxy_set_header Host holt.abstracteducation.loan;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-BYOD-Token "{{ byod_token | default('ci-placeholder') }}";
+        proxy_set_header X-Holt-License "{{ systemya_holt_license | default('ci-placeholder') }}";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+
+    location ^~ /v1/games/ {
+        proxy_pass http://{{ holyunb_origin_ip | default('172.16.5.79') }}:{{ holyunb_origin_port | default(8080) }};
+        proxy_http_version 1.1;
+        client_max_body_size 16k;
+        proxy_set_header Host holyunb.locker;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Authorization $http_authorization;
+        add_header Cache-Control "no-store" always;
+    }
+
+    location = /cdn/html5/fg/socket {
+        proxy_pass http://{{ holyunb_origin_ip | default('172.16.5.79') }}:{{ holyunb_origin_port | default(8080) }};
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host holyunb.locker;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+
+    location ^~ /cdn/ {
+        proxy_pass http://{{ holyunb_origin_ip | default('172.16.5.79') }}:{{ holyunb_origin_port | default(8080) }};
+        proxy_http_version 1.1;
+        client_max_body_size 1m;
+        proxy_set_header Host holyunb.locker;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
+
+# --- blockshooter.io (36-blockshooter.conf) ---
+server {
+    listen 443;
+    server_name {{ blockshooter_redirect_hosts | default(['www.blockshooter.io']) | join(' ') }};
+
+    return 301 https://{{ blockshooter_host | default('blockshooter.io') }}$request_uri;
+}
+
+server {
+    listen 443;
+    server_name {{ blockshooter_discord_host | default('discord.blockshooter.io') }};
+
+    return 301 {{ blockshooter_discord_invite | default('https://discord.gg/q3hRjdud9F') }};
+}
+
+server {
+    listen 443;
+    server_name {{ blockshooter_host | default('blockshooter.io') }};
+
+    site /var/www/blockshooter {
+        preset static;
+    }
+
+    location /towerdefense/api/ {
+        proxy_pass https://{{ blockshooter_backend_host | default('blockshooter.club') }};
+        proxy_http_version 1.1;
+        client_max_body_size 1m;
+        proxy_set_header Host {{ blockshooter_backend_host | default('blockshooter.club') }};
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    location = /towerdefense/ws {
+        proxy_pass https://{{ blockshooter_backend_host | default('blockshooter.club') }};
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host {{ blockshooter_backend_host | default('blockshooter.club') }};
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    location ^~ /play-staging/ {
+        proxy_pass https://{{ blockshooter_backend_host | default('blockshooter.club') }};
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        client_max_body_size 1m;
+        proxy_set_header Host {{ blockshooter_backend_host | default('blockshooter.club') }};
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    location = /play-staging {
+        return 301 /play-staging/$is_args$args;
+    }
+
+    location ^~ /api/ {
+        proxy_pass https://{{ blockshooter_backend_host | default('blockshooter.club') }};
+        proxy_http_version 1.1;
+        client_max_body_size 1m;
+        proxy_set_header Host {{ blockshooter_backend_host | default('blockshooter.club') }};
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    location / {
+        try_files $uri $uri/index.html $uri.html =404;
+    }
+}
+
+# --- Eaglercraft and Pterodactyl Wings (10-mc-routes.conf) ---
+server {
+    listen 443;
+    server_name mcpanel.abstracteducation.loan;
+
+    location / {
+        proxy_pass {{ eaglercraft_panel_upstream | default('https://' ~ (abulxt_origin_ip | default('172.16.5.3'))) }};
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+
+server {
+    listen 80;
+    listen 443;
+    server_name mc.abstracteducation.loan;
+
+    location / {
+        proxy_pass {{ eaglercraft_ws_upstream | default('https://' ~ (abulxt_origin_ip | default('172.16.5.3'))) }};
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+
+server {
+    listen 443;
+    listen 8080;
+    server_name mcnode.abstracteducation.loan;
+
+    client_max_body_size 0;
+
+    location / {
+        proxy_pass {{ wings_upstream | default('https://' ~ (abulxt_origin_ip | default('172.16.5.3'))) }};
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+
+# --- mailcow webmail/admin (38-mailcow.conf) ---
+server {
+    listen 443;
+    server_name {{ mailcow_webmail_host | default('mail2.caan.edu') }};
+
+    client_max_body_size 0;
+
+    location / {
+        proxy_pass https://{{ mailcow_origin_ip | default('172.16.5.66') }};
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+
+# --- BYOD catch-all (00-edge-relay.conf) ---
+# Handles every unregistered and linkroute:v1 BYOD domain, keyed Wisp relays,
+# and relays unmatched traffic to amph's origin-internal listener (:9080).
+server {
+    listen 443 ssl http2 default_server reuseport;
+    listen 443 quic default_server reuseport;
+    server_name _;
+
+    client_max_body_size {{ edge_client_max_body_size | default('16m') }};
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    wisp /{{ wisp_path | default('stream') }}/{{ wisp_gate_key | default('ci-placeholder') }}/ {
+        protocols v1 v2 webtransport websocket;
+        x_real_ip on;
+        egress public_only;
+        transparent_http on;
+    }
+{% if fracital_enabled | default(false) and fracital_wisp_path is defined and fracital_wisp_gate_key is defined %}
+
+    wisp /{{ fracital_wisp_path }}/{{ fracital_wisp_gate_key }}/ {
+        protocols v1 v2 webtransport websocket;
+        x_real_ip on;
+        egress public_only;
+        transparent_http on;
+    }
+{% endif %}
+{% if holyunb_enabled | default(false) and holyunb_wisp_path is defined and holyunb_wisp_gate_key is defined %}
+
+    wisp /{{ holyunb_wisp_path }}/{{ holyunb_wisp_gate_key }}/ {
+        protocols v1 v2 webtransport websocket;
+        x_real_ip on;
+        egress public_only;
+        transparent_http on;
+    }
+{% endif %}
+
+    location ^~ /{{ wisp_path | default('stream') }}/ {
+        return 403;
+    }
+
+    location / {
+        proxy_pass http://{{ abulxt_origin_ip | default('172.16.5.3') }}:{{ abulxt_origin_internal_port | default(9080) }};
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header CF-Connecting-IP $remote_addr;
+        proxy_set_header X-BYOD-Token "{{ byod_token | default('ci-placeholder') }}";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}

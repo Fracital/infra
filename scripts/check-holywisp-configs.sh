@@ -73,6 +73,9 @@ sites = [
     "wisp.baby.conf",
     "abstract.conf",
     "flyinggorilla.conf",
+    "pages.eli.gift.conf",
+    "vibeos.conf",
+    "edge-services.conf",
 ]
 
 for host in hosts:

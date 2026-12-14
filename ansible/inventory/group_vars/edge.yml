@@ -56,12 +56,16 @@ holywisp_vlan: true
 holywisp_edge_layout: true
 # Retired in favor of native redis_ssl on terp.db:6380 DB 0; stops and removes abulxt-wisp-wt-certs.timer.
 holywisp_webtransport_host_certs: false
-# Legacy cert-polling and Go net-bridge units retired by holyWisp 43a9d74.
-edge_wisp_retire_units:
-  - abulxt-wisp-wt-certs.timer
-  - abulxt-wisp-wt-certs.service
-  - kn-net-bridge-wt.service
-  - kn-net-bridge-rtc.service
+# Retire OpenResty when holyWisp takes over TCP :80, :443, and :8080.
+holywisp_retire_openresty: true
+# Legacy cert-polling, Go net-bridge, and (when holywisp_retire_openresty is true) OpenResty units.
+edge_wisp_retire_units: >-
+  {{ [
+    'abulxt-wisp-wt-certs.timer',
+    'abulxt-wisp-wt-certs.service',
+    'kn-net-bridge-wt.service',
+    'kn-net-bridge-rtc.service',
+  ] + (['openresty.service'] if (holywisp_retire_openresty | default(false) | bool) else []) }}
 
 # --- Host firewall: vendored edge_firewall role (edge-firewall-contract v1) ---
 # README.md "Edge firewall". The same variables, in the same order, are set in
