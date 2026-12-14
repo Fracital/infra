@@ -8,3 +8,8 @@
   ansible.builtin.systemd:
     name: abulxt-edge-wisp.service
     state: restarted
+
+- name: reload edge wisp
+  ansible.builtin.systemd:
+    name: abulxt-edge-wisp.service
+    state: reloaded

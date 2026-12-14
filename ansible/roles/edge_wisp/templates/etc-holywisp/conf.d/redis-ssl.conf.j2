@@ -1,0 +1,8 @@
+# Global Redis-backed dynamic SNI certificate store (auto-ssl:<domain>:latest) +
+# ACME HTTP-01 coordination + linkroute:v1 BYOD routing on terp.db:6380 (DB 0).
+redis_ssl {
+    url "redis://:{{ holywisp_redis_ssl_password_effective | default(edge_redis_password) }}@{{ edge_redis_host }}:{{ edge_redis_port }}/{{ holywisp_redis_ssl_db }}";
+    key_prefix "{{ holywisp_redis_ssl_key_prefix }}";
+    pubsub "{{ holywisp_redis_ssl_pubsub }}";
+    acme on;
+}

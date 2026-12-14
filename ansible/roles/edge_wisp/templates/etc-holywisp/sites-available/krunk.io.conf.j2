@@ -1,0 +1,148 @@
+# KrunkNative 7-vhost edge configuration (zero legacy net-bridge routes).
+# Modern defaults (TLS 1.3, HTTP/2, HTTP/3/QUIC, SO_REUSEPORT, Safari 206 Range + strict
+# Accept-Encoding, LightningCSS, and .zst/.br/.gz precompression) are active by default on 443.
+# KN_EDGE_NAME and KN_EDGE_TOKEN are injected at runtime via systemd EnvironmentFile.
+
+upstream kn_coordinator {
+    server {{ krunkio_origin_ip | default('127.0.0.1') }}:8083;
+    keepalive 32;
+}
+
+upstream kn_matchmaker {
+    server {{ krunkio_origin_ip | default('127.0.0.1') }}:8082;
+    keepalive 32;
+}
+
+upstream kn_assets_origin {
+    server {{ krunkio_origin_ip | default('127.0.0.1') }}:8081;
+    keepalive 32;
+}
+
+upstream kn_dl_origin {
+    server {{ krunkio_origin_ip | default('127.0.0.1') }}:8087;
+    keepalive 16;
+}
+
+# 1. krunk.io: WASM/WebGL2 web build with COOP/COEP for SharedArrayBuffer.
+server {
+    listen 443;
+    server_name krunk.io;
+    coop_coep on;
+
+    site {{ holywisp_cache_dir }}/krunk/current {
+        preset auto;
+    }
+}
+
+# 2. coordinator.krunk.io (+ coordinator.krunker.party): kn_brain coordinator (:8083).
+# COOP/COEP intentionally omitted so /discord/callback OAuth popups work cleanly.
+server {
+    listen 443;
+    server_name coordinator.krunk.io coordinator.krunker.party;
+
+    location / {
+        proxy_pass http://kn_coordinator;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_read_timeout 1d;
+        proxy_send_timeout 1d;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-KN-Edge "${KN_EDGE_NAME}";
+        proxy_set_header X-KN-Edge-Token "${KN_EDGE_TOKEN}";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+
+# 3. matchmaker.krunk.io (+ matchmaker.krunker.party): kn_brain finder (:8082).
+server {
+    listen 443;
+    server_name matchmaker.krunk.io matchmaker.krunker.party;
+
+    add_header Access-Control-Allow-Origin "https://krunk.io" always;
+    add_header Access-Control-Allow-Credentials "true" always;
+
+    location / {
+        proxy_pass http://kn_matchmaker;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_read_timeout 1d;
+        proxy_send_timeout 1d;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-KN-Edge "${KN_EDGE_NAME}";
+        proxy_set_header X-KN-Edge-Token "${KN_EDGE_TOKEN}";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+
+# 4. play.krunk.io: 0-byte-overhead raw UDP datagram mode (/knet/) over WebTransport QUIC
+# DATAGRAM + Safari WebSocket binary fallback, with 0-RTT lobby switching and verified
+# KNET_CONNECT_RESPONSE client IP injection. All legacy net-bridge (/rtc, /native) routes retired.
+server {
+    listen 443;
+    server_name play.krunk.io;
+
+    krunk_raw_udp /knet/ 127.0.0.1:21015-21064;
+
+    wisp /wisp/ {
+        egress public_only;
+        krunk_udp 127.0.0.1:21015-21064;
+    }
+}
+
+# 5. assets.krunk.io: Static assets + client builds with CORP cross-origin for COEP compatibility.
+server {
+    listen 443;
+    server_name assets.krunk.io;
+
+    add_header Access-Control-Allow-Origin "*" always;
+    add_header Cross-Origin-Resource-Policy "cross-origin" always;
+
+    location /updates/client/builds/ {
+        proxy_pass http://kn_assets_origin;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-KN-Edge "${KN_EDGE_NAME}";
+        proxy_set_header X-KN-Edge-Token "${KN_EDGE_TOKEN}";
+    }
+
+    location / {
+        proxy_pass http://kn_assets_origin;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-KN-Edge "${KN_EDGE_NAME}";
+        proxy_set_header X-KN-Edge-Token "${KN_EDGE_TOKEN}";
+    }
+}
+
+# 6. dl.krunk.io: Desktop client updater + downloads (no COEP, Range 206 + CORS on).
+server {
+    listen 443;
+    server_name dl.krunk.io;
+
+    add_header Access-Control-Allow-Origin "*" always;
+
+    location / {
+        proxy_pass http://kn_dl_origin;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-KN-Edge "${KN_EDGE_NAME}";
+        proxy_set_header X-KN-Edge-Token "${KN_EDGE_TOKEN}";
+    }
+}
+
+# 7. krunker.party: Permanent 301 redirect to krunk.io preserving URI.
+server {
+    listen 443;
+    server_name krunker.party;
+    return 301 https://krunk.io$request_uri;
+}

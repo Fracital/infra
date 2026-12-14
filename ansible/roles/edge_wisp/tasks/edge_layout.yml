@@ -1,0 +1,175 @@
+---
+# Unified C11 edge layout for holyWisp >= 96e3569.
+# Mirrors OpenResty's filesystem layout under /etc/holywisp/, injects KrunkNative
+# edge credentials via systemd EnvironmentFile (never hardcoded in git), validates
+# candidate configs with `holywisp -t` and `holywisp -T` BEFORE swapping
+# sites-enabled/, installs logrotate, and enables holywisp-vendor-update.timer.
+
+- name: Symlink /usr/local/bin/holywisp to the installed holyWisp binary
+  ansible.builtin.file:
+    src: "{{ edge_wisp_dir }}/holywisp"
+    dest: "{{ holywisp_bin_symlink }}"
+    state: link
+    force: true
+
+- name: Create /etc/holywisp configuration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: "{{ edge_wisp_user }}"
+    mode: "0750"
+  loop:
+    - "{{ holywisp_conf_dir }}"
+    - "{{ holywisp_conf_dir }}/conf.d"
+    - "{{ holywisp_conf_dir }}/sites-available"
+    - "{{ holywisp_conf_dir }}/sites-enabled"
+    - "{{ holywisp_conf_dir }}/snippets"
+
+- name: Create holyWisp log, cache, vendor, and runtime directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ edge_wisp_user }}"
+    group: "{{ edge_wisp_user }}"
+    mode: "0750"
+  loop:
+    - "{{ holywisp_log_dir }}"
+    - "{{ holywisp_cache_dir }}"
+    - "{{ holywisp_vendor_dir }}"
+    - "{{ holywisp_run_dir }}"
+
+- name: Render /etc/holywisp/holywisp.conf
+  ansible.builtin.template:
+    src: etc-holywisp/holywisp.conf.j2
+    dest: "{{ holywisp_conf_dir }}/holywisp.conf"
+    owner: root
+    group: "{{ edge_wisp_user }}"
+    mode: "0640"
+  notify: reload edge wisp
+
+- name: Render /etc/holywisp/conf.d global configs (non-secret)
+  ansible.builtin.template:
+    src: "etc-holywisp/conf.d/{{ item }}.j2"
+    dest: "{{ holywisp_conf_dir }}/conf.d/{{ item }}"
+    owner: root
+    group: "{{ edge_wisp_user }}"
+    mode: "0640"
+  loop:
+    - security.conf
+    - upstreams.conf
+  notify: reload edge wisp
+
+- name: Render /etc/holywisp/conf.d/redis-ssl.conf (terp.db:6380 DB 0)
+  ansible.builtin.template:
+    src: etc-holywisp/conf.d/redis-ssl.conf.j2
+    dest: "{{ holywisp_conf_dir }}/conf.d/redis-ssl.conf"
+    owner: root
+    group: "{{ edge_wisp_user }}"
+    mode: "0640"
+  diff: false
+  no_log: true
+  notify: reload edge wisp
+
+- name: Render /etc/holywisp/snippets
+  ansible.builtin.template:
+    src: "etc-holywisp/snippets/{{ item }}.j2"
+    dest: "{{ holywisp_conf_dir }}/snippets/{{ item }}"
+    owner: root
+    group: "{{ edge_wisp_user }}"
+    mode: "0640"
+  loop:
+    - coop-coep.conf
+    - safari-headers.conf
+    - wisp-defaults.conf
+  notify: reload edge wisp
+
+- name: Render /etc/holywisp/sites-available configs
+  ansible.builtin.template:
+    src: "etc-holywisp/sites-available/{{ item }}.j2"
+    dest: "{{ holywisp_conf_dir }}/sites-available/{{ item }}"
+    owner: root
+    group: "{{ edge_wisp_user }}"
+    mode: "0640"
+  loop: "{{ holywisp_edge_sites }}"
+  notify: reload edge wisp
+
+- name: Render /etc/holywisp/edge.env (KN_EDGE_NAME and KN_EDGE_TOKEN)
+  ansible.builtin.template:
+    src: edge.env.j2
+    dest: "{{ holywisp_env_file }}"
+    owner: root
+    group: "{{ edge_wisp_user }}"
+    mode: "0640"
+  diff: false
+  no_log: true
+  notify: restart edge wisp
+
+# Pre-deploy gate: validate the candidate sites-enabled/ set with `holywisp -t`
+# and `holywisp -T` in a staging directory before swapping live symlinks.
+- name: Stage candidate holyWisp config tree for pre-swap validation
+  ansible.builtin.shell: |
+    set -euo pipefail
+    stage=$(mktemp -d /tmp/holywisp-stage.XXXXXX)
+    trap 'rm -rf "$stage"' EXIT
+    mkdir -p "$stage/sites-enabled"
+    ln -s {{ holywisp_conf_dir | quote }}/conf.d "$stage/conf.d"
+    ln -s {{ holywisp_conf_dir | quote }}/snippets "$stage/snippets"
+    for site in {{ holywisp_enabled_sites | map('quote') | join(' ') }}; do
+      ln -s {{ holywisp_conf_dir | quote }}/sites-available/"$site" "$stage/sites-enabled/$site"
+    done
+    cat > "$stage/holywisp.conf" <<EOF
+    http {
+        include $stage/conf.d/*.conf;
+        include $stage/sites-enabled/*.conf;
+    }
+    EOF
+    {{ holywisp_bin_symlink | quote }} -T "$stage/holywisp.conf" >/dev/null
+    {{ holywisp_bin_symlink | quote }} -t --nginx-config "$stage/holywisp.conf" >/dev/null
+  args:
+    executable: /bin/bash
+  changed_when: false
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Enable sites in /etc/holywisp/sites-enabled
+  ansible.builtin.file:
+    src: "{{ holywisp_conf_dir }}/sites-available/{{ item }}"
+    dest: "{{ holywisp_conf_dir }}/sites-enabled/{{ item }}"
+    state: link
+    force: true
+  loop: "{{ holywisp_enabled_sites }}"
+  notify: reload edge wisp
+
+- name: Install logrotate config for /var/log/holywisp
+  ansible.builtin.template:
+    src: logrotate-holywisp.j2
+    dest: /etc/logrotate.d/holywisp
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install holywisp-vendor-update systemd service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - holywisp-vendor-update.service
+    - holywisp-vendor-update.timer
+  register: holywisp_vendor_units
+  when: holywisp_vendor_update_enabled | bool
+
+- name: Reload systemd when vendor-update units change
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: holywisp_vendor_units is defined and holywisp_vendor_units.changed
+
+- name: Enable and start holywisp-vendor-update.timer
+  ansible.builtin.systemd:
+    name: holywisp-vendor-update.timer
+    enabled: true
+    state: started
+  when: holywisp_vendor_update_enabled | bool

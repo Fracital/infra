@@ -188,7 +188,13 @@ holywisp_repo: https://github.com/Fracital/holyWisp.git
 # waiting on a CONTINUE hung), and edge-triggered downloads stalling on a slot-limited pipe.
 # 2026-12-11 bumped to 996c01a: the virtual LAN (0xE6, holywisp_vlan), on top of 2a233a3's fixes
 # (a stall when reads pause mid-batch, edge-triggered downloads stalling on a full relay pipe).
-holywisp_ref: 996c01a79a85214d493b192b1118bba0583dbf7b
+# 2026-12-14 bumped to 43a9d74: unified C11 edge server (all 14+ edge/security/config tests
+# passing under ASan+UBSan+-Werror) with OpenResty-compatible config parser (`nginx-config`,
+# `-t`, `-T`, `-s reload`, `enable`/`disable`), Redis SNI cert store (`redis_ssl`),
+# `linkroute:v1` BYOD router, live rproxy with env expansion (`${KN_EDGE_NAME}`/`${KN_EDGE_TOKEN}`),
+# Cloudflare Real-IP, Rev.IQ, vendored Scramjet/Epoxy/Bare-Mux/Libcurl (`vendor-update`), and
+# 0-byte-overhead KrunkNative raw UDP mode (`krunk_raw_udp /knet/`) retiring net-bridge/wt+rtc.
+holywisp_ref: 43a9d74fdc6a77c003178b77dbc255405b8a1556
 # Controller cache for both sources: built binaries, npm downloads, and the
 # per-host configs tasks/verify.yml checks.
 holywisp_build_dir: "{{ lookup('env', 'HOME') }}/.cache/abulxt/holywisp"
@@ -456,7 +462,9 @@ holywisp_webtransport_acme_min_days: 7
 # 2026-11-16, edge_relay's ecdsa.sh) are skipped until auto-ssl renews them. Only with
 # holywisp_webtransport. Needs a holywisp_ref that knows webtransport-cert-dir: the config check
 # (tasks/verify.yml) stops the play on the controller otherwise.
-holywisp_webtransport_host_certs: true
+# Retired in favor of native redis_ssl (auto-ssl:<domain>:latest on terp.db:6380 DB 0).
+# Leaving this false stops, disables, and removes abulxt-wisp-wt-certs.timer on edges.
+holywisp_webtransport_host_certs: false
 # 0750 root:<edge_wisp_user>, files 0640: readable under the relay unit's ProtectSystem=strict.
 holywisp_webtransport_host_cert_dir: /etc/abulxt/webtransport/hosts
 # The exporter's Redis settings (host, port, password, prefix), root:root 0600.
@@ -525,3 +533,32 @@ edge_wisp_service_extra: []
 # disabled (if it exists) right before abulxt-edge-wisp.service starts, so the
 # two never fight over edge_wisp_port. Unit files are left in place for rollback.
 edge_wisp_retire_units: []
+
+# --- Unified C11 edge layout (holyWisp >= 96e3569) ---
+# Off by default so origin hosts (amph) stay Wisp-relay-only; edges turn it on in
+# inventory/group_vars/edge.yml. Renders the OpenResty-mirror filesystem layout under
+# /etc/holywisp/, injects KN_EDGE_NAME/KN_EDGE_TOKEN via EnvironmentFile, configures
+# redis_ssl against terp.db:6380 (DB 0, auto-ssl:*), installs logrotate, and enables
+# the scheduled holywisp-vendor-update.timer.
+holywisp_edge_layout: false
+holywisp_bin_symlink: /usr/local/bin/holywisp
+holywisp_conf_dir: /etc/holywisp
+holywisp_log_dir: /var/log/holywisp
+holywisp_cache_dir: /var/cache/holywisp
+holywisp_vendor_dir: /var/lib/holywisp/vendor
+holywisp_run_dir: /run/holywisp
+holywisp_pid_file: "{{ holywisp_run_dir }}/holywisp.pid"
+holywisp_env_file: "{{ holywisp_conf_dir }}/edge.env"
+holywisp_edge_sites:
+  - krunk.io.conf
+  - fracital.conf
+  - holyunblocker.conf
+  - wisp.baby.conf
+  - abstract.conf
+  - flyinggorilla.conf
+holywisp_enabled_sites: "{{ holywisp_edge_sites }}"
+holywisp_redis_ssl_db: 0
+holywisp_redis_ssl_key_prefix: "auto-ssl:"
+holywisp_redis_ssl_pubsub: "auto-ssl:invalidate"
+holywisp_vendor_update_enabled: true
+holywisp_vendor_update_calendar: "daily"

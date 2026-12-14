@@ -61,14 +61,14 @@
       tags: [always]
   roles:
     - edge_network
-    - { role: openresty, tags: ["openresty"] }
     - {
         role: edge_warp,
         tags: ["warp"],
         when: edge_warp_enabled | default(false) | bool,
       }
+    # Unified C11 holyWisp edge server (replaces OpenResty, edge_relay, lua-resty-auto-ssl,
+    # link_routes.lua, abulxt-wisp-wt-certs.timer, and Go net-bridge/wt + net-bridge/rtc).
     - { role: edge_wisp, tags: ["wisp"] }
-    - { role: edge_relay, tags: ["relay"] }
     # `--tags cloudflared`: the Cloudflare Tunnel connector, only where
     # edge_local_cloudflared_tunnel is set (the edge on divide).
     - { role: edge_cloudflared, tags: ["cloudflared"] }

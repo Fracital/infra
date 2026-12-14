@@ -50,6 +50,18 @@ holywisp_allow_direct_ip: true
 # The virtual LAN (holyWisp 0xE6): vibeOS players on holywisp.fracit.al see each other's LAN
 # games (Minecraft Java and Bedrock) through the relay. Off on amph.
 holywisp_vlan: true
+# Unified C11 edge layout (holyWisp >= 43a9d74): /etc/holywisp/ sites-available + sites-enabled,
+# redis_ssl against terp.db:6380 (DB 0), KN_EDGE_NAME/KN_EDGE_TOKEN via EnvironmentFile,
+# logrotate, ExecReload=/usr/local/bin/holywisp -s reload, and holywisp-vendor-update.timer.
+holywisp_edge_layout: true
+# Retired in favor of native redis_ssl on terp.db:6380 DB 0; stops and removes abulxt-wisp-wt-certs.timer.
+holywisp_webtransport_host_certs: false
+# Legacy cert-polling and Go net-bridge units retired by holyWisp 43a9d74.
+edge_wisp_retire_units:
+  - abulxt-wisp-wt-certs.timer
+  - abulxt-wisp-wt-certs.service
+  - kn-net-bridge-wt.service
+  - kn-net-bridge-rtc.service
 
 # --- Host firewall: vendored edge_firewall role (edge-firewall-contract v1) ---
 # README.md "Edge firewall". The same variables, in the same order, are set in

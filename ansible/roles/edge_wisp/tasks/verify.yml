@@ -59,6 +59,107 @@
   delegate_to: localhost
   run_once: true
 
+- name: Create controller staging layout for unified /etc/holywisp check
+  ansible.builtin.file:
+    path: "{{ holywisp_build_dir }}/conf-check/{{ inventory_hostname }}-etc/{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - conf.d
+    - snippets
+    - sites-available
+    - sites-enabled
+  changed_when: false
+  diff: false
+  check_mode: false
+  delegate_to: localhost
+  when: holywisp_edge_layout | bool
+
+- name: Render controller staging /etc/holywisp/holywisp.conf
+  ansible.builtin.template:
+    src: etc-holywisp/holywisp.conf.j2
+    dest: "{{ holywisp_build_dir }}/conf-check/{{ inventory_hostname }}-etc/holywisp.conf"
+    mode: "0600"
+  vars:
+    holywisp_conf_dir_effective: "{{ holywisp_build_dir }}/conf-check/{{ inventory_hostname }}-etc"
+  changed_when: false
+  diff: false
+  check_mode: false
+  delegate_to: localhost
+  when: holywisp_edge_layout | bool
+
+- name: Render controller staging /etc/holywisp/conf.d configs
+  ansible.builtin.template:
+    src: "etc-holywisp/conf.d/{{ item }}.j2"
+    dest: "{{ holywisp_build_dir }}/conf-check/{{ inventory_hostname }}-etc/conf.d/{{ item }}"
+    mode: "0600"
+  vars:
+    holywisp_redis_ssl_password_effective: "ci-placeholder"
+  loop:
+    - redis-ssl.conf
+    - security.conf
+    - upstreams.conf
+  changed_when: false
+  diff: false
+  check_mode: false
+  delegate_to: localhost
+  when: holywisp_edge_layout | bool
+
+- name: Render controller staging /etc/holywisp/snippets
+  ansible.builtin.template:
+    src: "etc-holywisp/snippets/{{ item }}.j2"
+    dest: "{{ holywisp_build_dir }}/conf-check/{{ inventory_hostname }}-etc/snippets/{{ item }}"
+    mode: "0600"
+  loop:
+    - coop-coep.conf
+    - safari-headers.conf
+    - wisp-defaults.conf
+  changed_when: false
+  diff: false
+  check_mode: false
+  delegate_to: localhost
+  when: holywisp_edge_layout | bool
+
+- name: Render controller staging /etc/holywisp/sites-available configs
+  ansible.builtin.template:
+    src: "etc-holywisp/sites-available/{{ item }}.j2"
+    dest: "{{ holywisp_build_dir }}/conf-check/{{ inventory_hostname }}-etc/sites-available/{{ item }}"
+    mode: "0600"
+  vars:
+    holywisp_conf_dir_effective: "{{ holywisp_build_dir }}/conf-check/{{ inventory_hostname }}-etc"
+  loop: "{{ holywisp_edge_sites }}"
+  changed_when: false
+  diff: false
+  check_mode: false
+  delegate_to: localhost
+  when: holywisp_edge_layout | bool
+
+- name: Enable controller staging sites-enabled symlinks
+  ansible.builtin.file:
+    src: "{{ holywisp_build_dir }}/conf-check/{{ inventory_hostname }}-etc/sites-available/{{ item }}"
+    dest: "{{ holywisp_build_dir }}/conf-check/{{ inventory_hostname }}-etc/sites-enabled/{{ item }}"
+    state: link
+    force: true
+  loop: "{{ holywisp_enabled_sites }}"
+  changed_when: false
+  diff: false
+  check_mode: false
+  delegate_to: localhost
+  when: holywisp_edge_layout | bool
+
+- name: Validate each edge's unified /etc/holywisp config on the controller (holywisp -T and -t)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    cfg={{ (holywisp_build_dir ~ '/conf-check/' ~ inventory_hostname ~ '-etc/holywisp.conf') | quote }}
+    {{ holywisp_binary | quote }} -T "$cfg" >/dev/null
+    {{ holywisp_binary | quote }} -t --nginx-config "$cfg" >/dev/null
+  args:
+    executable: /bin/bash
+  changed_when: false
+  check_mode: false
+  delegate_to: localhost
+  when: holywisp_edge_layout | bool
+
 - name: Render each host's holyWisp config on the controller for the check
   ansible.builtin.template:
     src: holywisp.conf.j2
@@ -68,6 +169,7 @@
   # checks the webtransport-cert/-key keys, not the files (holyWisp opens those at start).
   vars:
     edge_wisp_wt_acme_ready: "{{ holywisp_webtransport_acme | bool }}"
+    holywisp_nginx_config_path: "{{ holywisp_build_dir }}/conf-check/{{ inventory_hostname }}-etc/holywisp.conf"
   changed_when: false
   diff: false
   check_mode: false

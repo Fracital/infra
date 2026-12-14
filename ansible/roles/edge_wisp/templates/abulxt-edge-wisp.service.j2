@@ -21,7 +21,16 @@ User={{ edge_wisp_user }}
 Group={{ edge_wisp_user }}
 WorkingDirectory={{ edge_wisp_dir }}
 # Config is root:{{ edge_wisp_user }} 0640; the bind address lives in it (`host =`).
+{% if holywisp_edge_layout | bool %}
+EnvironmentFile=-{{ holywisp_env_file }}
+RuntimeDirectory=holywisp
+RuntimeDirectoryMode=0755
+{% endif %}
 ExecStart={{ edge_wisp_dir }}/holywisp --config /etc/abulxt/holywisp.conf
+{% if holywisp_edge_layout | bool %}
+ExecStartPost=+/bin/sh -c 'echo "$MAINPID" > {{ holywisp_pid_file }} && chmod 0644 {{ holywisp_pid_file }}'
+ExecReload={{ holywisp_bin_symlink }} -s reload
+{% endif %}
 Restart=always
 RestartSec=2
 # A relay legitimately opens many sockets; keep the ceiling finite.
@@ -52,11 +61,15 @@ AmbientCapabilities={{ edge_wisp_caps | join(' ') }}
 CapabilityBoundingSet=
 AmbientCapabilities=
 {% endif %}
-# Read-only hierarchy, hidden homes, private /tmp; the only writable path is the state dir.
+# Read-only hierarchy, hidden homes, private /tmp; only state, log, cache and vendor dirs are writable.
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+{% if holywisp_edge_layout | bool %}
+ReadWritePaths={{ edge_wisp_dir }}/data {{ holywisp_log_dir }} {{ holywisp_cache_dir }} {{ holywisp_vendor_dir }}
+{% else %}
 ReadWritePaths={{ edge_wisp_dir }}/data
+{% endif %}
 # Kernel and device surface.
 PrivateDevices=yes
 ProtectKernelTunables=yes
@@ -85,9 +98,11 @@ RestrictAddressFamilies=AF_INET AF_INET6
 # stream to such a name fail on its first datagram (EPERM) instead of leaving from this host.
 IPAddressDeny={{ abulxt_origin_ip }}
 {% endif %}
-{% if shared_redis_on_terp_db | default(false) | bool %}
+{% if shared_redis_on_terp_db | default(false) | bool and not (holywisp_edge_layout | bool) %}
 # The edges' shared Redis on terp.db (group_vars/all/main.yml) admits divide's NAT address, which a
 # relay client's direct stream leaves from too: only nginx on this box may reach it.
+# When holywisp_edge_layout is enabled, holyWisp itself reads redis_ssl (auto-ssl:*) and
+# linkroute:v1 from shared_redis_host while its Wisp egress policy still blocks RFC1918 clients.
 IPAddressDeny={{ shared_redis_host }}
 {% endif %}
 # System calls: the common service set minus the dangerous groups, native ABI only.

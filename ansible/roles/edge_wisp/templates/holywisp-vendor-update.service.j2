@@ -1,0 +1,20 @@
+# Managed by Ansible (roles/edge_wisp).
+# Refreshes vendored Scramjet, Epoxy, Bare-Mux, and Libcurl runtimes in {{ holywisp_vendor_dir }}
+# and sends SIGHUP to {{ holywisp_pid_file }} so holyWisp hot-reloads them live.
+[Unit]
+Description=holyWisp vendored runtime refresh (Scramjet, Epoxy, Bare-Mux, Libcurl)
+Documentation=https://github.com/Fracital/holyWisp
+After=network-online.target abulxt-edge-wisp.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ edge_wisp_user }}
+Group={{ edge_wisp_user }}
+ExecStart={{ holywisp_bin_symlink }} vendor-update
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths={{ holywisp_vendor_dir }}
+UMask=0027

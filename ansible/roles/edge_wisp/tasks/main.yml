@@ -97,6 +97,12 @@
 - name: auto-ssl certificates for the WebTransport listener
   ansible.builtin.import_tasks: webtransport_certs.yml
 
+# Before /etc/abulxt/holywisp.conf: when holywisp_edge_layout is on, /etc/holywisp/holywisp.conf
+# and sites-enabled/ must exist and pass `holywisp -t` / `-T` before --check-config runs.
+- name: Configure unified /etc/holywisp edge layout and vendor-update timer
+  ansible.builtin.import_tasks: edge_layout.yml
+  when: holywisp_edge_layout | bool
+
 - name: Render holyWisp config
   ansible.builtin.template:
     src: holywisp.conf.j2

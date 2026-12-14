@@ -147,3 +147,28 @@ jobs:
 
       - name: infra.js runs
         run: node infra.js
+
+  holywisp-config:
+    name: holyWisp edge config gate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read pinned holywisp_ref
+        id: ref
+        run: |
+          ref=$(awk '/^holywisp_ref:/ {print $2; exit}' ansible/roles/edge_wisp/defaults/main.yml)
+          echo "sha=$ref" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/abulxt/holywisp-ci
+          key: holywisp-ci-${{ runner.os }}-${{ steps.ref.outputs.sha }}
+
+      - name: Install build dependencies and Jinja2
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends cmake ninja-build gcc libcurl4-openssl-dev python3-jinja2
+
+      - name: Validate rendered edge configs with holywisp -t and holywisp -T
+        run: bash scripts/check-holywisp-configs.sh

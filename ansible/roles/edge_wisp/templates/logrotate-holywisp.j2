@@ -1,0 +1,13 @@
+{{ holywisp_log_dir }}/*.log {
+    daily
+    missingok
+    rotate 14
+    compress
+    delaycompress
+    notifempty
+    create 0640 {{ edge_wisp_user }} {{ edge_wisp_user }}
+    sharedscripts
+    postrotate
+        [ -s {{ holywisp_pid_file }} ] && kill -USR1 $(cat {{ holywisp_pid_file }}) 2>/dev/null || true
+    endscript
+}

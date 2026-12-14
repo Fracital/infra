@@ -231,3 +231,10 @@ webtransport-reset-key-file = {{ edge_wisp_dir }}/data/webtransport-reset.key
 transparent-domain = {{ d }}
 {%   endfor %}
 {% endif %}
+{% if holywisp_edge_layout | bool %}
+
+# ---------------------------------------------------------------- unified edge config (96e3569+)
+# OpenResty-compatible site, upstream, and redis_ssl configuration loaded on startup and
+# hot-reloaded on SIGHUP (`holywisp -s reload`, `holywisp enable`/`disable`, `vendor-update`).
+nginx-config = {{ holywisp_nginx_config_path | default(holywisp_conf_dir ~ '/holywisp.conf') }}
+{% endif %}

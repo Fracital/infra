@@ -1,0 +1,8 @@
+# {{ holywisp_conf_dir }}/holywisp.conf (OpenResty-compatible edge layout, managed by Ansible)
+# Validate with `holywisp -t`, dump merged config with `holywisp -T`,
+# hot-reload with `holywisp -s reload`.
+
+http {
+    include {{ holywisp_conf_dir_effective | default(holywisp_conf_dir) }}/conf.d/*.conf;
+    include {{ holywisp_conf_dir_effective | default(holywisp_conf_dir) }}/sites-enabled/*.conf;
+}

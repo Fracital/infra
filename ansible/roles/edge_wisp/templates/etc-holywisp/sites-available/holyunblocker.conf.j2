@@ -1,0 +1,23 @@
+# Holy Unblocker Astro prebaked site + Wisp + proxy routes.
+# TLS, HTTP/2, HTTP/3 (QUIC), SO_REUSEPORT, Safari compatibility, LightningCSS,
+# precompression (.zst/.br/.gz), and vendored Scramjet/Epoxy runtimes are on by default.
+server {
+    listen 443;
+    server_name holyunb.locker *.holyunb.locker;
+    coop_coep on;
+
+    site {{ holywisp_cache_dir }}/holyunblocker/current {
+        preset astro;
+        prebake {
+            astro on;
+            estrogen "{{ holywisp_conf_dir }}/specs/holyunblocker.estrogen.toml";
+        }
+    }
+
+    bare_server /bare/ http://bare_pool;
+
+    wisp /wisp/ {
+        egress public_only;
+        transparent_http on;
+    }
+}

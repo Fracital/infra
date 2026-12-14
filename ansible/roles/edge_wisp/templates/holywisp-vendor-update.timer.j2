@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/edge_wisp).
+[Unit]
+Description=Daily holyWisp vendored runtime refresh (Scramjet, Epoxy, Bare-Mux, Libcurl)
+
+[Timer]
+OnCalendar={{ holywisp_vendor_update_calendar }}
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
