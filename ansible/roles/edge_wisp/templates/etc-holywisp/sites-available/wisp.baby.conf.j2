@@ -3,9 +3,11 @@ server {
     listen 443 ssl http2 reuseport;
     listen 443 quic reuseport;
     server_name wisp.baby *.wisp.baby;
+    cors on;
 
     include {{ holywisp_conf_dir_effective | default(holywisp_conf_dir) }}/snippets/safari-headers.conf;
     safari_compat on;
+    use wispbaby;
 
     site /var/www/wispbaby {
         preset auto;

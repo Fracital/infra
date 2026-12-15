@@ -23,6 +23,12 @@ upstream abstract_api {
     keepalive 64;
 }
 
+upstream holyunb_origin {
+    least_conn;
+    server {{ holyunb_origin_ip | default('172.16.5.79') }}:{{ holyunb_origin_port | default(8080) }} max_fails=3 fail_timeout=15s;
+    keepalive 32;
+}
+
 upstream bare_pool {
     least_conn;
     server 127.0.0.1:8081 max_fails=3 fail_timeout=15s;

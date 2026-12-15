@@ -48,6 +48,7 @@ server {
 server {
     listen 443;
     server_name coordinator.krunk.io coordinator.krunker.party;
+    cors https://krunk.io;
 
     location / {
         proxy_pass https://kn_coordinator;
@@ -70,8 +71,8 @@ server {
 server {
     listen 443;
     server_name matchmaker.krunk.io matchmaker.krunker.party;
+    cors https://krunk.io;
 
-    add_header Access-Control-Allow-Origin "https://krunk.io" always;
     add_header Access-Control-Allow-Credentials "true" always;
 
     location / {
@@ -97,6 +98,7 @@ server {
 server {
     listen 443;
     server_name play.krunk.io;
+    cors on;
 
     krunk_raw_udp /knet/ 127.0.0.1:21015-21064;
 
@@ -110,8 +112,8 @@ server {
 server {
     listen 443;
     server_name assets.krunk.io;
+    cors on;
 
-    add_header Access-Control-Allow-Origin "*" always;
     add_header Cross-Origin-Resource-Policy "cross-origin" always;
 
     location /updates/client/builds/ {
@@ -143,8 +145,7 @@ server {
 server {
     listen 443;
     server_name dl.krunk.io;
-
-    add_header Access-Control-Allow-Origin "*" always;
+    cors on;
 
     location / {
         proxy_pass https://kn_dl_origin;
