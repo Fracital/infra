@@ -17,6 +17,8 @@ upstream pop_origin {
 server {
     listen 443;
     server_name pages.eli.gift;
+    cors on;
+    add_header Cross-Origin-Resource-Policy "cross-origin" always;
 
     site /srv/static/pages.eli.gift {
         preset static;
