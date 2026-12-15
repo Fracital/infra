@@ -314,21 +314,23 @@ The stateless equivalent of Proxmox's per-NIC `ipfilter`, on the `vmbr1` bridge:
 
   - other guest-to-guest paths:
 
-    | From                | To                  | Ports                                    | Why                                                                                                     |
-    | ------------------- | ------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-    | ci 172.16.5.208     | terp 172.16.5.62    | tcp 22                                   | CI deploys (stomp deploy gate)                                                                          |
-    | ci 172.16.5.208     | chat 172.16.5.64    | tcp 22                                   | CI deploys (estro deploy gate)                                                                          |
-    | kru 172.16.5.47     | kn 172.16.5.94      | tcp + udp 21015-21017, 21115             | kn-bridge (tcp) and kn-rtc (udp) to game servers                                                        |
-    | kn 172.16.5.94      | kru 172.16.5.47     | udp from source ports 21015-21017, 21115 | the game servers' udp replies (stateless chain)                                                         |
-    | amph 172.16.5.3     | chat 172.16.5.64    | tcp 80, 8317, 8318                       | estro.help origin behind amph :9080; cli-proxy-api for abulxt's AI provider                             |
-    | amph 172.16.5.3     | eagler 172.16.5.76  | tcp 443, 8080, 25565                     | mc, mcpanel, mcnode relay (25-mc-relay.conf)                                                            |
-    | amph 172.16.5.3     | holy 172.16.5.79    | tcp 8080                                 | abulxt `/cdn/` (theatre) via `abulxt_cdn_backend`; added 2026-11-17, it had been dropped since the move |
-    | amph 172.16.5.3     | edge 172.16.5.10    | tcp 443                                  | pages.eli.gift through the hairpin (abulxt `/cdn/html5/fg`, Flying Gorilla), 2026-11-17                 |
-    | holy 172.16.5.79    | edge 172.16.5.10    | tcp 443                                  | the same for website2's `/cdn/html5/fg`                                                                 |
-    | kn 172.16.5.94      | edge 172.16.5.10    | tcp 443                                  | edge-served names (krunk.io and the rest) through the hairpin, 2026-11-17                               |
-    | devbox 172.16.5.217 | 172.16.5.0/24       | tcp 22                                   | SSH to the managed guests                                                                               |
-    | devbox 172.16.5.217 | chat 172.16.5.64    | tcp 8317, 8318                           | cli-proxy-api for the Claude desktop app's custom models, 2026-11-23 (8318 on 2026-12-02)               |
-    | guca, edge          | devbox 172.16.5.217 | tcp 3389                                 | XRDP to devbox                                                                                          |
+    | From                | To                  | Ports                                          | Why                                                                                                     |
+    | ------------------- | ------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+    | ci 172.16.5.208     | terp 172.16.5.62    | tcp 22                                         | CI deploys (stomp deploy gate)                                                                          |
+    | ci 172.16.5.208     | chat 172.16.5.64    | tcp 22                                         | CI deploys (estro deploy gate)                                                                          |
+    | kru 172.16.5.47     | kn 172.16.5.94      | tcp + udp 21015-21017, 21115                   | kn-bridge (tcp) and kn-rtc (udp) to game servers                                                        |
+    | kn 172.16.5.94      | kru 172.16.5.47     | udp from source ports 21015-21017, 21115       | the game servers' udp replies (stateless chain)                                                         |
+    | edge 172.16.5.10    | kn 172.16.5.94      | udp 21015-21026, 21115-21116                   | holyWisp `/knet/` raw UDP game server bridge from `play.krunk.io`, 2026-12-14                           |
+    | kn 172.16.5.94      | edge 172.16.5.10    | udp from source ports 21015-21026, 21115-21116 | game server UDP replies back to holyWisp `/knet/` (stateless chain), 2026-12-14                         |
+    | amph 172.16.5.3     | chat 172.16.5.64    | tcp 80, 8317, 8318                             | estro.help origin behind amph :9080; cli-proxy-api for abulxt's AI provider                             |
+    | amph 172.16.5.3     | eagler 172.16.5.76  | tcp 443, 8080, 25565                           | mc, mcpanel, mcnode relay (25-mc-relay.conf)                                                            |
+    | amph 172.16.5.3     | holy 172.16.5.79    | tcp 8080                                       | abulxt `/cdn/` (theatre) via `abulxt_cdn_backend`; added 2026-11-17, it had been dropped since the move |
+    | amph 172.16.5.3     | edge 172.16.5.10    | tcp 443                                        | pages.eli.gift through the hairpin (abulxt `/cdn/html5/fg`, Flying Gorilla), 2026-11-17                 |
+    | holy 172.16.5.79    | edge 172.16.5.10    | tcp 443                                        | the same for website2's `/cdn/html5/fg`                                                                 |
+    | kn 172.16.5.94      | edge 172.16.5.10    | tcp 443                                        | edge-served names (krunk.io and the rest) through the hairpin, 2026-11-17                               |
+    | devbox 172.16.5.217 | 172.16.5.0/24       | tcp 22                                         | SSH to the managed guests                                                                               |
+    | devbox 172.16.5.217 | chat 172.16.5.64    | tcp 8317, 8318                                 | cli-proxy-api for the Claude desktop app's custom models, 2026-11-23 (8318 on 2026-12-02)               |
+    | guca, edge          | devbox 172.16.5.217 | tcp 3389                                       | XRDP to devbox                                                                                          |
 
   Traffic between a guest and divide (its gateway, DNS, the NAT) is not bridged and does not
   pass this chain.
