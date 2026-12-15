@@ -241,16 +241,11 @@ nginx-config = {{ holywisp_nginx_config_path | default(holywisp_conf_dir ~ '/hol
 http-port = {{ holywisp_http_port | default(80) }}
 https-port = {{ holywisp_https_port | default(443) }}
 
-# Zero-hop direct internal Wisp CONNECT shortcuts for first-party fleet hosts (bypasses WARP,
-# DNS, and public NAT hairpinning to dial vmbr1/loopback backends directly).
-internal-route = krunk.io -> {{ krunkio_origin_ip | default('172.16.5.47') }}
-internal-route = *.krunk.io -> {{ krunkio_origin_ip | default('172.16.5.47') }}
-internal-route = fracit.al -> {{ fracital_origin_ip | default('172.16.5.62') }}
-internal-route = *.fracit.al -> {{ fracital_origin_ip | default('172.16.5.62') }}
-internal-route = holyunb.locker -> {{ holyunb_origin_ip | default('172.16.5.79') }}
-internal-route = *.holyunb.locker -> {{ holyunb_origin_ip | default('172.16.5.79') }}
-internal-route = wisp.baby -> 127.0.0.1
-internal-route = *.wisp.baby -> 127.0.0.1
+# Automatic zero-hop self-hosted & self-IP Wisp CONNECT short-circuit (Tier 1 vhost match +
+# Tier 2 post-DNS self-ip match dial 127.0.0.1:<port> directly with valid Let's Encrypt TLS,
+# bypassing WARP and divide NAT hairpinning).
+self-ip = {{ public_ip | default(divide_public_ip | default('91.199.82.174')) }}
+self-ip = 2a03:90c0:32:1::49f
 {%   if edge_tcp8080_split | default(false) | bool %}
 stream-sni-port = {{ holywisp_stream_sni_port | default(8080) }}
 stream-sni-default = {{ edge_tcp8080_default_upstream | default('172.16.5.48:8080') }}
