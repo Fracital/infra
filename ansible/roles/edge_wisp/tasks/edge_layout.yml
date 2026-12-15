@@ -60,6 +60,36 @@
     - "{{ holywisp_vendor_dir }}"
     - "{{ holywisp_run_dir }}"
 
+- name: Ensure terp.db resolves in /etc/hosts
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^.*\bterp\.db\b'
+    line: "{{ shared_redis_host | default('172.16.5.65') }} terp.db"
+    state: present
+
+- name: Ensure KrunkNative local brain hostnames resolve to loopback in /etc/hosts
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^127\.0\.0\.1\s+.*\bcoordinator\.krunk\.io\b'
+    line: "127.0.0.1 coordinator.krunk.io matchmaker.krunk.io"
+    state: present
+
+- name: Create /etc/ssl/terp-db directory
+  ansible.builtin.file:
+    path: /etc/ssl/terp-db
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install terp.db public CA certificate
+  ansible.builtin.copy:
+    src: terp-db-ca.crt
+    dest: /etc/ssl/terp-db/ca.crt
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Render /etc/holywisp/holywisp.conf
   ansible.builtin.template:
     src: etc-holywisp/holywisp.conf.j2

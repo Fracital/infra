@@ -59,10 +59,11 @@ edge_tcp_sysctl:
   net.ipv4.tcp_notsent_lowat: 131072
   # Local ports for the edge's own connections to its origins: 10240-65535 (55,296), not the
   # default 32768-60999 (28,232), which ran out to terp:443 in the 2026-11-25 fracit.al flood
-  # ("Cannot assign requested address", 155,469 times). The edge's listeners above 10240
-  # (20241) are reserved so an outgoing connection never holds one across a restart.
+  # ("Cannot assign requested address", 155,469 times). The edge's listeners above 10240 (20241,
+  # plus KrunkNative's 21015-21199 game, strike, and rented server ports since 2026-12-15) are
+  # reserved so an outgoing connection never holds one across a restart.
   net.ipv4.ip_local_port_range: "10240 65535"
-  net.ipv4.ip_local_reserved_ports: "20241"
+  net.ipv4.ip_local_reserved_ports: "20241,21015-21199"
   # 1: outgoing connections may reuse a TIME_WAIT port (TCP timestamps keep it safe); the
   # default 2 allows that only on loopback.
   net.ipv4.tcp_tw_reuse: 1

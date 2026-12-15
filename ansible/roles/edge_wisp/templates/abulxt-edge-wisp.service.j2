@@ -26,6 +26,7 @@ WorkingDirectory={{ edge_wisp_dir }}
 {% if holywisp_edge_layout | bool %}
 EnvironmentFile=-{{ holywisp_env_file }}
 EnvironmentFile=-{{ holywisp_conf_dir }}/fg.env
+EnvironmentFile=-{{ holywisp_conf_dir }}/website2.env
 RuntimeDirectory=holywisp
 RuntimeDirectoryMode=0755
 {% endif %}

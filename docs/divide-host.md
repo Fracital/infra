@@ -47,7 +47,7 @@ authorization, like any other live host (AGENTS.md "Servers").
 | ------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | 172.16.5.1   | divide                | gateway, NAT, its own ACME client (`divide.eli.gift`)                                                                          |
 | 172.16.5.3   | amph (CT 213)         | abulxt origin (`[origin]`), was VM 113                                                                                         |
-| 172.16.5.10  | edge (CT 201)         | the only abulxt edge (`[wisp_edge]`, `host_vars/edge.yml`)                                                                     |
+| 172.16.5.10  | edge (CT 201)         | the only abulxt edge (`[wisp_edge]`, `host_vars/edge.yml`), plus KrunkNative game servers (merged from CT 203 on 2026-12-15)   |
 | 172.16.5.11  | wg                    | WireGuard, udp 51820                                                                                                           |
 | 172.16.5.47  | kru                   | KrunkNative central node (krunk.io origin)                                                                                     |
 | 172.16.5.48  | blockshooter (CT 202) | blockshooter relay (`[bs_ct_divide]`)                                                                                          |
@@ -55,7 +55,7 @@ authorization, like any other live host (AGENTS.md "Servers").
 | 172.16.5.64  | chat                  | estro.help backend (`host_vars/amph.yml` `estro_upstream`)                                                                     |
 | 172.16.5.78  | giftshop (VM 111)     | destroyed 2026-11-18 (see "giftshop: retired" below)                                                                           |
 | 172.16.5.79  | holy (CT 205)         | holyunb.locker site (website2 :8080), was VM 127                                                                               |
-| 172.16.5.94  | kn (CT 203)           | KrunkNative game servers (`[kn_ct_divide]`)                                                                                    |
+| 172.16.5.94  | kn (CT 203)           | stopped 2026-12-15 (`onboot: 0`); KrunkNative game servers moved onto edge (CT 201, 172.16.5.10)                               |
 | 172.16.5.206 | fg (CT 206)           | Flying Gorilla game API (fg-api :8787) and Poptropica C server (poppytroppy-server :8788), from giftshop 2026-11-17            |
 | 172.16.5.208 | ci (CT 208)           | all GitHub Actions runners: PR CI, builds and deploys (`docs/divide-ci-runner.md`)                                             |
 | 172.16.5.217 | devbox (CT 218)       | development container; XRDP :3389 from vmbr1 only, no port forward; tcp 8317, 8318 to chat's cli-proxy-api                     |
@@ -83,26 +83,26 @@ Every guest's Proxmox tags follow one scheme, in this order (the UI shows them i
 
 The software a guest runs is its name and the table above, not a tag.
 
-| Guest                  | Tags                                      |
-| ---------------------- | ----------------------------------------- |
-| vault (100)            | `app` `eli-gift` `in-edge`                |
-| mull (101)             | `gateway` `in-dnat`                       |
-| eagler (104)           | `game` `eaglercraft` `in-edge` `in-dnat`  |
-| chat (106)             | `app` `estro` `in-edge` `out-mullvad`     |
-| guca (117)             | `app` `eli-gift` `in-edge`                |
-| kru (120)              | `origin` `krunk` `in-edge` `in-dnat`      |
-| mac (126)              | `ci`                                      |
-| wg (200)               | `vpn` `in-dnat`                           |
-| edge (201)             | `edge` `in-dnat` `in-tunnel` `out-warp`   |
-| blockshooter (202)     | `game` `blockshooter` `in-edge` `in-dnat` |
-| kn (203)               | `game` `krunk` `in-dnat`                  |
-| holy (205)             | `origin` `holyunb` `in-edge`              |
-| fg (206)               | `game` `eli-gift` `in-edge`               |
-| ci (208)               | `ci`                                      |
-| amph (213)             | `origin` `abulxt` `in-edge` `out-mullvad` |
-| terp (216)             | `origin` `fracital` `in-edge` `in-dnat`   |
-| devbox (218)           | `dev` (since 2026-11-22)                  |
-| templates (9000, 9001) | `template`                                |
+| Guest                  | Tags                                          |
+| ---------------------- | --------------------------------------------- |
+| vault (100)            | `app` `eli-gift` `in-edge`                    |
+| mull (101)             | `gateway` `in-dnat`                           |
+| eagler (104)           | `game` `eaglercraft` `in-edge` `in-dnat`      |
+| chat (106)             | `app` `estro` `in-edge` `out-mullvad`         |
+| guca (117)             | `app` `eli-gift` `in-edge`                    |
+| kru (120)              | `origin` `krunk` `in-edge` `in-dnat`          |
+| mac (126)              | `ci`                                          |
+| wg (200)               | `vpn` `in-dnat`                               |
+| edge (201)             | `edge` `in-dnat` `in-tunnel` `out-warp`       |
+| blockshooter (202)     | `game` `blockshooter` `in-edge` `in-dnat`     |
+| kn (203)               | `game` `krunk` `in-dnat` (stopped 2026-12-15) |
+| holy (205)             | `origin` `holyunb` `in-edge`                  |
+| fg (206)               | `game` `eli-gift` `in-edge`                   |
+| ci (208)               | `ci`                                          |
+| amph (213)             | `origin` `abulxt` `in-edge` `out-mullvad`     |
+| terp (216)             | `origin` `fracital` `in-edge` `in-dnat`       |
+| devbox (218)           | `dev` (since 2026-11-22)                      |
+| templates (9000, 9001) | `template`                                    |
 
 Checked against divide on 2026-11-22 (`pvesh get /cluster/resources --type vm`): every guest has
 tags. fun (105), fum (110) and giftshop (111) are gone (destroyed 2026-11-22, 2026-11-22 and
@@ -158,20 +158,20 @@ divide is a Ryzen 9 7950X: CCD0 is threads 0-7 and 16-23, CCD1 is 8-15 and 24-31
 are pinned with `lxc.cgroup2.cpuset.cpus` in `/etc/pve/lxc/<id>.conf` (which stops pvestatd
 rebalancing them), VMs with `qm set --affinity`.
 
-| Threads      | Guests                                                            |
-| ------------ | ----------------------------------------------------------------- |
-| 0-2, 16-18   | edge (CT 201), exclusive (since 2026-11-18; was 0-3, 16-19)       |
-| 3, 6, 19, 22 | amph (CT 213)                                                     |
-| 4-5, 20-21   | kn (CT 203)                                                       |
-| 7            | vault (100), wg (CT 200)                                          |
-| 23           | chat (106)                                                        |
-| 23, 28       | fg (CT 206, bumped to 2 cores on 2026-12-09 for poppytroppy)      |
-| 0-7, 16-23   | every VM except mac                                               |
-| 8-9, 24-25   | mac (VM 126)                                                      |
-| 11           | kru (120), guca (117)                                             |
-| 27           | terp (CT 216), holy (205), blockshooter (CT 202)                  |
-| 12-15, 28-31 | free since wispdev (CT 122) was destroyed on 2026-11-25           |
-| (none)       | ci (CT 208), unpinned; pin prepared in `docs/divide-ci-runner.md` |
+| Threads                | Guests                                                               |
+| ---------------------- | -------------------------------------------------------------------- |
+| 0-2, 4-5, 16-18, 20-21 | edge (CT 201), exclusive (took kn CT 203's 4-5, 20-21 on 2026-12-15) |
+| 3, 6, 19, 22           | amph (CT 213)                                                        |
+| 4-5, 20-21             | free on stopped kn (CT 203); reallocated to edge (CT 201) 2026-12-15 |
+| 7                      | vault (100), wg (CT 200)                                             |
+| 23                     | chat (106)                                                           |
+| 23, 28                 | fg (CT 206, bumped to 2 cores on 2026-12-09 for poppytroppy)         |
+| 0-7, 16-23             | every VM except mac                                                  |
+| 8-9, 24-25             | mac (VM 126)                                                         |
+| 11                     | kru (120), guca (117)                                                |
+| 27                     | terp (CT 216), holy (205), blockshooter (CT 202)                     |
+| 12-15, 28-31           | free since wispdev (CT 122) was destroyed on 2026-11-25              |
+| (none)                 | ci (CT 208), unpinned; pin prepared in `docs/divide-ci-runner.md`    |
 
 Re-pinned 2026-11-18 (about 23:23 UTC) after guests were resized: a raw
 `lxc.cgroup2.cpuset.cpus` overrides `cores` entirely (pvestatd skips the container and lxcfs
@@ -249,19 +249,19 @@ set meta mark | 0x4000`. `divide_guests` accepts that mark, see "The hairpin is 
 
 DNAT of the public address:
 
-| Proto     | Ports                                                             | To                                                                 |
-| --------- | ----------------------------------------------------------------- | ------------------------------------------------------------------ |
-| tcp       | 53, 80, 443, 8080                                                 | edge 172.16.5.10                                                   |
-| udp       | 53, 443                                                           | edge 172.16.5.10                                                   |
-| udp       | 51820                                                             | wg 172.16.5.11                                                     |
-| udp       | 41820                                                             | mull 172.16.5.6:51820 (mull's WireGuard; clients exit via Mullvad) |
-| tcp + udp | 21015-21017, 21115                                                | kn 172.16.5.94 (game servers)                                      |
-| udp       | 21100                                                             | kru 172.16.5.47 (kn-rtc)                                           |
-| udp       | 4433, 8443                                                        | blockshooter 172.16.5.48                                           |
-| tcp       | 7778, only from `{ 2.56.245.71, 65.187.172.101, 172.93.218.175 }` | blockshooter 172.16.5.48                                           |
-| tcp       | 8443                                                              | terp 172.16.5.62 (dev.fracit.al)                                   |
-| tcp       | 2022, 25565, 25566                                                | eagler 172.16.5.76 (wings SFTP, Abstract Anarchy, RLCraft)         |
-| udp       | 25565, 25566                                                      | eagler 172.16.5.76 (game UDP; Simple Voice Chat shares 25565)      |
+| Proto     | Ports                                                             | To                                                                                   |
+| --------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| tcp       | 53, 80, 443, 8080                                                 | edge 172.16.5.10                                                                     |
+| udp       | 53, 443                                                           | edge 172.16.5.10                                                                     |
+| udp       | 51820                                                             | wg 172.16.5.11                                                                       |
+| udp       | 41820                                                             | mull 172.16.5.6:51820 (mull's WireGuard; clients exit via Mullvad)                   |
+| tcp + udp | 21015-21026, 21115-21116                                          | edge 172.16.5.10 (KrunkNative game servers; moved from kn 172.16.5.94 on 2026-12-15) |
+| udp       | 21100                                                             | kru 172.16.5.47 (kn-rtc)                                                             |
+| udp       | 4433, 8443                                                        | blockshooter 172.16.5.48                                                             |
+| tcp       | 7778, only from `{ 2.56.245.71, 65.187.172.101, 172.93.218.175 }` | blockshooter 172.16.5.48                                                             |
+| tcp       | 8443                                                              | terp 172.16.5.62 (dev.fracit.al)                                                     |
+| tcp       | 2022, 25565, 25566                                                | eagler 172.16.5.76 (wings SFTP, Abstract Anarchy, RLCraft)                           |
+| udp       | 25565, 25566                                                      | eagler 172.16.5.76 (game UDP; Simple Voice Chat shares 25565)                        |
 
 tcp 22 is not forwarded: it is divide's own sshd. Nothing on the edge listens on 53, so the
 tcp/udp 53 forward reaches a closed port. PowerDNS is retired. udp 443
@@ -320,16 +320,16 @@ The stateless equivalent of Proxmox's per-NIC `ipfilter`, on the `vmbr1` bridge:
     | ------------------- | ------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
     | ci 172.16.5.208     | terp 172.16.5.62    | tcp 22                                         | CI deploys (stomp deploy gate)                                                                          |
     | ci 172.16.5.208     | chat 172.16.5.64    | tcp 22                                         | CI deploys (estro deploy gate)                                                                          |
-    | kru 172.16.5.47     | kn 172.16.5.94      | tcp + udp 21015-21017, 21115                   | kn-bridge (tcp) and kn-rtc (udp) to game servers                                                        |
-    | kn 172.16.5.94      | kru 172.16.5.47     | udp from source ports 21015-21017, 21115       | the game servers' udp replies (stateless chain)                                                         |
-    | edge 172.16.5.10    | kn 172.16.5.94      | udp 21015-21026, 21115-21116                   | holyWisp `/knet/` raw UDP game server bridge from `play.krunk.io`, 2026-12-14                           |
-    | kn 172.16.5.94      | edge 172.16.5.10    | udp from source ports 21015-21026, 21115-21116 | game server UDP replies back to holyWisp `/knet/` (stateless chain), 2026-12-14                         |
+    | kru 172.16.5.47     | edge 172.16.5.10    | tcp + udp 21015-21026, 21115-21116             | kn-bridge (tcp) and kn-rtc (udp) to game servers (moved from .94 on 2026-12-15)                         |
+    | edge 172.16.5.10    | kru 172.16.5.47     | udp from source ports 21015-21026, 21115-21116 | the game servers' udp replies (stateless chain)                                                         |
+    | edge 172.16.5.10    | edge 172.16.5.10    | udp 21015-21026, 21115-21116                   | legacy cross-guest rule updated from .94 on 2026-12-15 (traffic is loopback on edge now)                |
+    | edge 172.16.5.10    | edge 172.16.5.10    | udp from source ports 21015-21026, 21115-21116 | legacy cross-guest reply rule updated from .94 on 2026-12-15 (traffic is loopback on edge now)          |
     | amph 172.16.5.3     | chat 172.16.5.64    | tcp 80, 8317, 8318                             | estro.help origin behind amph :9080; cli-proxy-api for abulxt's AI provider                             |
     | amph 172.16.5.3     | eagler 172.16.5.76  | tcp 443, 8080, 25565                           | mc, mcpanel, mcnode relay (25-mc-relay.conf)                                                            |
     | amph 172.16.5.3     | holy 172.16.5.79    | tcp 8080                                       | abulxt `/cdn/` (theatre) via `abulxt_cdn_backend`; added 2026-11-17, it had been dropped since the move |
     | amph 172.16.5.3     | edge 172.16.5.10    | tcp 443                                        | pages.eli.gift through the hairpin (abulxt `/cdn/html5/fg`, Flying Gorilla), 2026-11-17                 |
     | holy 172.16.5.79    | edge 172.16.5.10    | tcp 443                                        | the same for website2's `/cdn/html5/fg`                                                                 |
-    | kn 172.16.5.94      | edge 172.16.5.10    | tcp 443                                        | edge-served names (krunk.io and the rest) through the hairpin, 2026-11-17                               |
+    | edge 172.16.5.10    | edge 172.16.5.10    | tcp 443                                        | legacy rule updated from .94 on 2026-12-15 (coordinator/matchmaker resolve to 127.0.0.1 on edge)        |
     | devbox 172.16.5.217 | 172.16.5.0/24       | tcp 22                                         | SSH to the managed guests                                                                               |
     | devbox 172.16.5.217 | chat 172.16.5.64    | tcp 8317, 8318                                 | cli-proxy-api for the Claude desktop app's custom models, 2026-11-23 (8318 on 2026-12-02)               |
     | guca, edge          | devbox 172.16.5.217 | tcp 3389                                       | XRDP to devbox                                                                                          |
@@ -377,18 +377,18 @@ that line and the exact duplicates were removed (backup:
 `/root/.ssh/authorized_keys.bak-dedupe-20261125T173907Z`). After any `pvecm updatecerts` or reboot,
 check that each key appears once: a stale earlier line silently wins.
 
-| Key                                   | May forward to                                      | Logs in on the guest as                                                   |
-| ------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------- |
-| `infra-ci@Fracital/infra`             | `172.16.5.3:22`, `172.16.5.10:22`, `172.16.5.62:22` | root (Ansible)                                                            |
-| `abulxt-ci-vps@y9x/abulxt`            | `172.16.5.3:22`                                     | `deploy` on amph, `abulxt-deploy-gate`                                    |
-| `abulxt-ci-singlefile@y9x/abulxt`     | `172.16.5.3:22`                                     | `deploy` on amph, `abulxt-deploy-gate`                                    |
-| `abulxt-cloaks-ci@y9x/cloaks`         | `172.16.5.3:22`                                     | `deploy` on amph, `abulxt-deploy-gate`                                    |
-| `holt-ci@y9x/holt`                    | `172.16.5.3:22`                                     | `deploy` on amph, `holt-deploy-gate`                                      |
-| `krunknative-ci@rebel10n/KrunkNative` | `172.16.5.47:22`, `172.16.5.94:22`                  | root on kru and kn (KrunkNative deploys)                                  |
-| `systemya-ci@edge`                    | `172.16.5.10:22`                                    | `systemya` on the edge, rrsync of `/var/www/systemya` (roles/edge_static) |
-| `terp-fracital-ci@github-actions`     | `172.16.5.62:22`                                    | `deploy` on terp, `fracital-deploy-gate`                                  |
-| `terp-cloaks-ci@github-actions`       | `172.16.5.62:22`                                    | `deploy` on terp (cloaks deploy)                                          |
-| `holy-website2-ci@github-actions`     | `172.16.5.79:22`                                    | root on holy, forced `website2-deploy-gate` (website2 deploys)            |
+| Key                                   | May forward to                                      | Logs in on the guest as                                                    |
+| ------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------- |
+| `infra-ci@Fracital/infra`             | `172.16.5.3:22`, `172.16.5.10:22`, `172.16.5.62:22` | root (Ansible)                                                             |
+| `abulxt-ci-vps@y9x/abulxt`            | `172.16.5.3:22`                                     | `deploy` on amph, `abulxt-deploy-gate`                                     |
+| `abulxt-ci-singlefile@y9x/abulxt`     | `172.16.5.3:22`                                     | `deploy` on amph, `abulxt-deploy-gate`                                     |
+| `abulxt-cloaks-ci@y9x/cloaks`         | `172.16.5.3:22`                                     | `deploy` on amph, `abulxt-deploy-gate`                                     |
+| `holt-ci@y9x/holt`                    | `172.16.5.3:22`                                     | `deploy` on amph, `holt-deploy-gate`                                       |
+| `krunknative-ci@rebel10n/KrunkNative` | `172.16.5.47:22`, `172.16.5.10:22`                  | root on kru and edge (KrunkNative deploys, updated from .94 on 2026-12-15) |
+| `systemya-ci@edge`                    | `172.16.5.10:22`                                    | `systemya` on the edge, rrsync of `/var/www/systemya` (roles/edge_static)  |
+| `terp-fracital-ci@github-actions`     | `172.16.5.62:22`                                    | `deploy` on terp, `fracital-deploy-gate`                                   |
+| `terp-cloaks-ci@github-actions`       | `172.16.5.62:22`                                    | `deploy` on terp (cloaks deploy)                                           |
+| `holy-website2-ci@github-actions`     | `172.16.5.79:22`                                    | root on holy, forced `website2-deploy-gate` (website2 deploys)             |
 
 ## fail2ban
 
@@ -464,9 +464,9 @@ blockshooter's `inet bsfilter`, eagler's original ufw. amph's `abulxt-firewall.s
 | kru (120)    | tcp 80, 443 from the edge; udp 21100                                                                                           |
 | mac (126)    | tcp 5900 from `mgmt`                                                                                                           |
 | wg (200)     | udp 51820                                                                                                                      |
-| edge (201)   | tcp 53, 80, 443, 8080 and udp 53, 443                                                                                          |
+| edge (201)   | tcp 53, 80, 443, 8080, 21015:21026, 21115:21116 and udp 53, 443, 21015:21026, 21115:21116                                      |
 | bs (202)     | tcp 80, 8080 from the edge; udp 4433, 8443; tcp 7778 from `bs_game`                                                            |
-| kn (203)     | tcp and udp 21015-21017, 21115                                                                                                 |
+| kn (203)     | stopped 2026-12-15; `203.fw` kept tcp and udp 21015:21026, 21115:21116                                                         |
 | holy (205)   | tcp 8080 from the edge and amph                                                                                                |
 | fg (206)     | tcp 8787, 8788 from the edge                                                                                                   |
 | devbox (218) | tcp 3389, 47984, 47989, 47990, 48010 and udp 47998-48000 from 172.16.5.0/24 (XRDP; Sunshine for Moonlight over wg, 2026-11-25) |
@@ -546,8 +546,8 @@ DNATs the port locally to it:
   admits the edge as `allow 172.16.5.10;  # divide edge CT 201`. Because the address is local,
   kn-bridge and kn-rtc dialing `ashburn-N.krunk.io` would connect to kru itself (ECONNREFUSED, the
   2026-11-17 outage), so the same file has an `output` NAT chain that rewrites 91.199.82.174 on tcp
-  and udp 21015-21017 and 21115 to kn 172.16.5.94, plus a `postrouting` masquerade for it. That
-  needs the kru-to-kn bridge rules above.
+  and udp 21015-21026 and 21115-21116 to edge 172.16.5.10 (updated from kn 172.16.5.94 on 2026-12-15),
+  plus a `postrouting` masquerade for it. That needs the kru-to-edge bridge rules above.
 - **blockshooter**: `bs-public-ip.service`, nft table `bsnat` (udp 8443), and
   `BS_RELAY_PUBLIC_IP=91.199.82.174`. Its Let's Encrypt IP certificate is issued with lego over
   HTTP-01. The edge forwards `Host: 91.199.82.174` `/.well-known/acme-challenge/` to
@@ -556,12 +556,14 @@ DNATs the port locally to it:
 On those two guests 91.199.82.174 is a local address, so a connection from them to "the public
 address" (byod, dl.krunk.io) never leaves the box.
 
-The kn game servers (CT 203) listen on 172.16.5.94 (`listen_host`) and advertise
-`ashburn-N.krunk.io` (`public_host`, A records to 91.199.82.174). KrunkNative's CI configures them.
+The KrunkNative game servers (`kn-gameserver@1..9`, `kn-strike@1..2`, `kn-rentd`) moved from CT 203
+onto edge (CT 201) on 2026-12-15 so holyWisp `/knet/` and `/wisp/` reach `172.16.5.10` over
+loopback. They listen on `172.16.5.10` (`listen_host`) and advertise `ashburn-N.krunk.io`
+(`public_host`, A records to 91.199.82.174). KrunkNative's CI configures them.
 
 ## The edge's view
 
-The edge (CT 201, 6 cores) does not have 91.199.82.174 on any interface (`edge_public_ip_on_box:
+The edge (CT 201, 10 cores and 14336 MB since 2026-12-15; was 6 cores and 8192 MB) does not have 91.199.82.174 on any interface (`edge_public_ip_on_box:
 false`). Its own streams to that address, such as wisp.baby's speed test through holyWisp, must
 not leave through WARP. `roles/edge_warp` adds `to 91.199.82.174 tcp dport 80 lookup main`
 (priority 30400) for that (ansible/README.md "Kernel mode"). They must not leave the box either: a
@@ -1160,3 +1162,26 @@ On terp.db the `labelsupplier` database is kept but closed (`lsupplier` NOLOGIN,
 line commented out, a final dump `/var/backups/migrate/labelsupplier-shutdown-*.dump`), and
 `redis-server@chat` (6384) is stopped and disabled, its nft line removed. To bring it back, undo
 those three, start the units, and restore the nginx backup.
+
+## KrunkNative merged onto edge (2026-12-15)
+
+On 2026-12-15 all 12 KrunkNative game servers (`kn-gameserver@1..9`, `kn-strike@1..2`,
+`kn-rentd`) moved from `kn` (CT 203, `172.16.5.94`) onto `edge` (CT 201, `172.16.5.10`) so
+holyWisp `/knet/` and `/wisp/` hit the game sockets on the same host instead of crossing `vmbr1`:
+
+- `CT 201` gained the `kn` system user/group, `/opt/krunknative-svc`, `/etc/krunknative/*.cfg`
+  (`listen_host` rewritten to `172.16.5.10`), `/var/lib/krunknative`, and the four systemd units.
+- `CT 201:/etc/hosts` maps `127.0.0.1 coordinator.krunk.io matchmaker.krunk.io` so the game
+  servers reach `kn_brain` through local holyWisp instead of hitting the bridge hairpin drop.
+- `CT 201:/etc/sysctl.d/90-edge-tcp-speed.conf` reserves `21015-21199` alongside `20241` in
+  `net.ipv4.ip_local_reserved_ports` (`20241,21015-21199`) so holyWisp's widened ephemeral range
+  (`10240-65535`) cannot hold a game server port across restarts.
+- `divide:/etc/pve/firewall/201.fw` opens TCP+UDP `21015:21026` and `21115:21116`;
+  `divide:/etc/nftables.conf` sets `KN = 172.16.5.10` and updates `chain forward` from `.94` to
+  `.10`; `divide:/root/.ssh/authorized_keys` updates `krunknative-ci@rebel10n/KrunkNative`
+  `permitopen` from `172.16.5.94:22` to `172.16.5.10:22`.
+- `kru` (CT 120) `/etc/nftables.d/kru-rtc.nft` DNATs and masquerades `21015-21026, 21115-21116` to
+  `172.16.5.10`, and `kn-brain-finder.service` was restarted to drop stale UDP conntrack entries
+  pointing at `.94`.
+- `CT 203` was stopped with `onboot: 0`, and its `4-5,20-21` CPU threads and `6144` MB RAM moved
+  to `CT 201` (`cores: 10`, `memory: 14336`, `lxc.cgroup2.cpuset.cpus: 0-2,4-5,16-18,20-21`).

@@ -72,6 +72,7 @@ sites = [
     "holyunblocker.conf",
     "wisp.baby.conf",
     "abstract.conf",
+    "splash.conf",
     "flyinggorilla.conf",
     "pages.eli.gift.conf",
     "vibeos.conf",
@@ -121,7 +122,7 @@ for host_dir in "$STAGE_DIR"/*; do
   grep -qF '${KN_EDGE_NAME}' "$host_dir/sites-available/krunk.io.conf"
   # shellcheck disable=SC2016
   grep -qF '${KN_EDGE_TOKEN}' "$host_dir/sites-available/krunk.io.conf"
-  grep -qF 'krunk_raw_udp /knet/ 127.0.0.1:21015-21064;' "$host_dir/sites-available/krunk.io.conf"
+  grep -qF 'krunk_raw_udp /knet/ 172.16.5.10:21015-21199;' "$host_dir/sites-available/krunk.io.conf"
   if grep -qE 'location /(rtc|native)\b' "$host_dir/sites-available/krunk.io.conf"; then
     echo "  $host_name: legacy /rtc or /native route found in krunk.io.conf" >&2
     exit 1

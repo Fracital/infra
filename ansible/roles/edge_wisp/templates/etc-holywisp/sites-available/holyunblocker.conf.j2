@@ -1,23 +1,35 @@
-# Holy Unblocker edge proxy (holy origin 172.16.5.79:8080) + Wisp relay.
+# Holy Unblocker native C11 website2 module (`use website2;`) + static Astro root + Wisp relay.
 server {
     listen 443;
     server_name holyunb.locker www.holyunb.locker *.holyunb.locker;
     cors on;
+
+    site /srv/static/website2/dist/client {
+        preset astro;
+    }
+
+    use website2;
+
+    wisp /{{ holyunb_wisp_path | default('wisp') }}/{{ holyunb_wisp_gate_key | default('ci-placeholder') }}/ {
+        protocols v1 v2 webtransport websocket;
+        x_real_ip on;
+        egress public_only;
+        transparent_http on;
+    }
 
     wisp /wisp/ {
         egress public_only;
         transparent_http on;
     }
 
-    location / {
-        proxy_pass http://holyunb_origin;
-        proxy_http_version 1.1;
-        proxy_buffering off;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
+    wisp /{{ wisp_path | default('stream') }}/{{ wisp_gate_key | default('ci-placeholder') }}/ {
+        protocols v1 v2 webtransport websocket;
+        x_real_ip on;
+        egress public_only;
+        transparent_http on;
+    }
+
+    location ^~ /{{ wisp_path | default('stream') }}/ {
+        return 403;
     }
 }

@@ -26,6 +26,26 @@ server {
         transparent_http on;
     }
 
+    wisp /{{ wisp_path | default('stream') }}/{{ wisp_gate_key | default('ci-placeholder') }}/ {
+        protocols v1 v2 webtransport websocket;
+        x_real_ip on;
+        egress public_only;
+        transparent_http on;
+    }
+{% if fracital_enabled | default(false) and fracital_wisp_path is defined and fracital_wisp_gate_key is defined %}
+
+    wisp /{{ fracital_wisp_path }}/{{ fracital_wisp_gate_key }}/ {
+        protocols v1 v2 webtransport websocket;
+        x_real_ip on;
+        egress public_only;
+        transparent_http on;
+    }
+{% endif %}
+
+    location ^~ /{{ wisp_path | default('stream') }}/ {
+        return 403;
+    }
+
     location / {
         proxy_pass https://fracital_origin;
         proxy_http_version 1.1;
