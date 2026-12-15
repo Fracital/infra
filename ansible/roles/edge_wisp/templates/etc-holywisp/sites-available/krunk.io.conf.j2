@@ -28,11 +28,13 @@ upstream kn_dl_origin {
     keepalive 16;
 }
 
-# 1. krunk.io (+ www.krunk.io): WASM/WebGL2 web build with COOP/COEP for SharedArrayBuffer.
+# 1. krunk.io (+ www.krunk.io): WASM/WebGL2 web build with COOP + credentialless COEP for
+# SharedArrayBuffer without blocking cross-origin asset mirrors (assets1.krunk.io).
 server {
     listen 443;
     server_name krunk.io www.krunk.io;
-    coop_coep on;
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
+    add_header Cross-Origin-Embedder-Policy "credentialless" always;
 
     location / {
         proxy_pass http://kn_pages_origin;
