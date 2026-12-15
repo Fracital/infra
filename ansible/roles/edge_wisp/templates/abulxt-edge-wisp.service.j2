@@ -2,6 +2,8 @@
 # its own deploy/systemd/holywisp.service: the process parses attacker-controlled bytes and opens
 # sockets to attacker-chosen hosts, so a bug in it must not become a foothold on the host.
 [Unit]
+StartLimitIntervalSec=10
+StartLimitBurst=10
 {% if edge_wisp_manage_router %}
 Description=abulxt edge Wisp server (holyWisp, egress via edge router)
 Documentation=https://github.com/Fracital/holyWisp
@@ -23,6 +25,7 @@ WorkingDirectory={{ edge_wisp_dir }}
 # Config is root:{{ edge_wisp_user }} 0640; the bind address lives in it (`host =`).
 {% if holywisp_edge_layout | bool %}
 EnvironmentFile=-{{ holywisp_env_file }}
+EnvironmentFile=-{{ holywisp_conf_dir }}/fg.env
 RuntimeDirectory=holywisp
 RuntimeDirectoryMode=0755
 {% endif %}
@@ -32,7 +35,7 @@ ExecStartPost=+/bin/sh -c 'echo "$MAINPID" > {{ holywisp_pid_file }} && chmod 06
 ExecReload={{ holywisp_bin_symlink }} -s reload
 {% endif %}
 Restart=always
-RestartSec=2
+RestartSec=200ms
 # A relay legitimately opens many sockets; keep the ceiling finite.
 LimitNOFILE=262144
 # Threads: one worker per CPU, the resolver pool and maintenance; a fork bomb cannot go further.
@@ -66,7 +69,7 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 {% if holywisp_edge_layout | bool %}
-ReadWritePaths={{ edge_wisp_dir }}/data {{ holywisp_log_dir }} {{ holywisp_cache_dir }} {{ holywisp_vendor_dir }}
+ReadWritePaths={{ edge_wisp_dir }}/data {{ holywisp_log_dir }} {{ holywisp_cache_dir }} {{ holywisp_vendor_dir }} -/var/lib/fg-api
 {% else %}
 ReadWritePaths={{ edge_wisp_dir }}/data
 {% endif %}
