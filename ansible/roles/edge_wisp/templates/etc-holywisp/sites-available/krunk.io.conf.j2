@@ -4,22 +4,22 @@
 # KN_EDGE_NAME and KN_EDGE_TOKEN are injected at runtime via systemd EnvironmentFile.
 
 upstream kn_coordinator {
-    server {{ krunkio_origin_ip | default('127.0.0.1') }}:8083;
+    server {{ krunkio_origin_ip | default('127.0.0.1') }}:{{ krunkio_origin_port | default(443) }};
     keepalive 32;
 }
 
 upstream kn_matchmaker {
-    server {{ krunkio_origin_ip | default('127.0.0.1') }}:8082;
+    server {{ krunkio_origin_ip | default('127.0.0.1') }}:{{ krunkio_origin_port | default(443) }};
     keepalive 32;
 }
 
 upstream kn_assets_origin {
-    server {{ krunkio_origin_ip | default('127.0.0.1') }}:8081;
+    server {{ krunkio_origin_ip | default('127.0.0.1') }}:{{ krunkio_origin_port | default(443) }};
     keepalive 32;
 }
 
 upstream kn_dl_origin {
-    server {{ krunkio_origin_ip | default('127.0.0.1') }}:8087;
+    server {{ krunkio_origin_ip | default('127.0.0.1') }}:{{ krunkio_origin_port | default(443) }};
     keepalive 16;
 }
 
@@ -29,21 +29,31 @@ server {
     server_name krunk.io;
     coop_coep on;
 
-    site {{ holywisp_cache_dir }}/krunk/current {
-        preset auto;
+    location / {
+        proxy_pass https://krunk_brain;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_ssl_server_name on;
+        proxy_ssl_name {{ krunkio_origin_sni | default('kn-origin.krunk.io') }};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-KN-Edge "${KN_EDGE_NAME}";
+        proxy_set_header X-KN-Edge-Token "${KN_EDGE_TOKEN}";
     }
 }
 
-# 2. coordinator.krunk.io (+ coordinator.krunker.party): kn_brain coordinator (:8083).
+# 2. coordinator.krunk.io (+ coordinator.krunker.party): kn_brain coordinator.
 # COOP/COEP intentionally omitted so /discord/callback OAuth popups work cleanly.
 server {
     listen 443;
     server_name coordinator.krunk.io coordinator.krunker.party;
 
     location / {
-        proxy_pass http://kn_coordinator;
+        proxy_pass https://kn_coordinator;
         proxy_http_version 1.1;
         proxy_buffering off;
+        proxy_ssl_server_name on;
+        proxy_ssl_name {{ krunkio_origin_sni | default('kn-origin.krunk.io') }};
         proxy_read_timeout 1d;
         proxy_send_timeout 1d;
         proxy_set_header Host $host;
@@ -55,7 +65,7 @@ server {
     }
 }
 
-# 3. matchmaker.krunk.io (+ matchmaker.krunker.party): kn_brain finder (:8082).
+# 3. matchmaker.krunk.io (+ matchmaker.krunker.party): kn_brain finder.
 server {
     listen 443;
     server_name matchmaker.krunk.io matchmaker.krunker.party;
@@ -64,9 +74,11 @@ server {
     add_header Access-Control-Allow-Credentials "true" always;
 
     location / {
-        proxy_pass http://kn_matchmaker;
+        proxy_pass https://kn_matchmaker;
         proxy_http_version 1.1;
         proxy_buffering off;
+        proxy_ssl_server_name on;
+        proxy_ssl_name {{ krunkio_origin_sni | default('kn-origin.krunk.io') }};
         proxy_read_timeout 1d;
         proxy_send_timeout 1d;
         proxy_set_header Host $host;
@@ -102,9 +114,11 @@ server {
     add_header Cross-Origin-Resource-Policy "cross-origin" always;
 
     location /updates/client/builds/ {
-        proxy_pass http://kn_assets_origin;
+        proxy_pass https://kn_assets_origin;
         proxy_http_version 1.1;
         proxy_buffering off;
+        proxy_ssl_server_name on;
+        proxy_ssl_name {{ krunkio_origin_sni | default('kn-origin.krunk.io') }};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-KN-Edge "${KN_EDGE_NAME}";
@@ -112,9 +126,11 @@ server {
     }
 
     location / {
-        proxy_pass http://kn_assets_origin;
+        proxy_pass https://kn_assets_origin;
         proxy_http_version 1.1;
         proxy_buffering off;
+        proxy_ssl_server_name on;
+        proxy_ssl_name {{ krunkio_origin_sni | default('kn-origin.krunk.io') }};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-KN-Edge "${KN_EDGE_NAME}";
@@ -130,9 +146,11 @@ server {
     add_header Access-Control-Allow-Origin "*" always;
 
     location / {
-        proxy_pass http://kn_dl_origin;
+        proxy_pass https://kn_dl_origin;
         proxy_http_version 1.1;
         proxy_buffering off;
+        proxy_ssl_server_name on;
+        proxy_ssl_name {{ krunkio_origin_sni | default('kn-origin.krunk.io') }};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-KN-Edge "${KN_EDGE_NAME}";

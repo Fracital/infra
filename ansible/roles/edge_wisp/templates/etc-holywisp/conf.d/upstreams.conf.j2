@@ -1,13 +1,19 @@
 # Shared upstream pools across edge sites.
+upstream fracital_origin {
+    least_conn;
+    server {{ fracital_origin_ip | default('127.0.0.1') }}:{{ fracital_origin_port | default(443) }} max_fails=3 fail_timeout=15s;
+    keepalive 64;
+}
+
 upstream fracital_api {
     least_conn;
-    server {{ fracital_origin_ip | default('127.0.0.1') }}:4001 max_fails=3 fail_timeout=15s;
+    server {{ fracital_origin_ip | default('127.0.0.1') }}:{{ fracital_origin_port | default(443) }} max_fails=3 fail_timeout=15s;
     keepalive 64;
 }
 
 upstream krunk_brain {
     least_conn;
-    server {{ krunkio_origin_ip | default('127.0.0.1') }}:8080 max_fails=3 fail_timeout=10s;
+    server {{ krunkio_origin_ip | default('127.0.0.1') }}:{{ krunkio_origin_port | default(443) }} max_fails=3 fail_timeout=10s;
     keepalive 64;
 }
 

@@ -1,28 +1,32 @@
-# Fracital Vite SPA + backend API + Wisp relay.
-# TLS, HTTP/2, HTTP/3 (QUIC), SO_REUSEPORT, Safari compatibility, LightningCSS,
-# precompression (.zst/.br/.gz), and vendored Scramjet/Epoxy runtimes are on by default.
+# Fracital edge proxy (terp HTTPS origin with X-FRX-Edge-Token) + Wisp relay.
+# TLS, HTTP/2, HTTP/3 (QUIC), SO_REUSEPORT, Safari compatibility, and vendored runtimes
+# are enabled by default.
 # Note: COOP/COEP are intentionally omitted on Fracital (breaks RevIQ/GPT ads and OAuth popups).
 server {
     listen 443;
-    server_name fracit.al *.fracit.al;
+    server_name fracit.al www.fracit.al byod.fracit.al *.fracit.al;
 
-    site {{ holywisp_cache_dir }}/fracital/current {
-        preset vite-spa;
-        prebake {
-            estrogen "{{ holywisp_conf_dir }}/specs/fracital.estrogen.toml";
-        }
-    }
-
-    location /vendor/rt/ {
-        add_header Origin-Agent-Cluster "?1" always;
-    }
-
-    location /api/ {
-        proxy_pass http://fracital_api;
+    location = /ads.txt {
+        return 302 https://rev.iq/$host/ads.txt;
     }
 
     wisp /pipe/ {
         egress public_only;
         transparent_http on;
+    }
+
+    location / {
+        proxy_pass https://fracital_origin;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_ssl_server_name on;
+        proxy_ssl_name {{ fracital_origin_sni | default('fracital-origin') }};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-FRX-Edge-Token "${FRX_EDGE_TOKEN}";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
     }
 }

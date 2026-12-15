@@ -7,7 +7,7 @@ server {
     include {{ holywisp_conf_dir_effective | default(holywisp_conf_dir) }}/snippets/safari-headers.conf;
     safari_compat on;
 
-    site {{ holywisp_cache_dir }}/wispbaby/current {
+    site /var/www/wispbaby {
         preset auto;
         safari_compat on;
     }
