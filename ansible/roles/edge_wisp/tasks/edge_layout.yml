@@ -13,6 +13,26 @@
     state: link
     force: true
 
+- name: Build minified and content-hashed wisp.baby frontend with holyWisp
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      if [ -f /var/www/wispbaby/index.html ]; then
+        tmp=$(mktemp -d /var/www/.wispbaby-dist.XXXXXX)
+        trap 'rm -rf "$tmp"' EXIT
+        "{{ holywisp_bin_symlink }}" build /var/www/wispbaby --out "$tmp"
+        chmod 0755 "$tmp"
+        rm -rf /var/www/wispbaby-dist.old
+        if [ -d /var/www/wispbaby-dist ]; then
+          mv /var/www/wispbaby-dist /var/www/wispbaby-dist.old
+        fi
+        mv "$tmp" /var/www/wispbaby-dist
+        rm -rf /var/www/wispbaby-dist.old
+        trap - EXIT
+      fi
+    executable: /bin/bash
+  changed_when: false
+
 - name: Create /etc/holywisp configuration directories
   ansible.builtin.file:
     path: "{{ item }}"
