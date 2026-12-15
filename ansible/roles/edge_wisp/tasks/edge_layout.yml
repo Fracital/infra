@@ -3,7 +3,8 @@
 # Mirrors OpenResty's filesystem layout under /etc/holywisp/, injects KrunkNative
 # edge credentials via systemd EnvironmentFile (never hardcoded in git), validates
 # candidate configs with `holywisp -t` and `holywisp -T` BEFORE swapping
-# sites-enabled/, installs logrotate, and enables holywisp-vendor-update.timer.
+# sites-enabled/, installs logrotate, and manages the optional holywisp-vendor-update
+# service and timer (timer disabled by default in favor of CI repository_dispatch).
 
 - name: Symlink /usr/local/bin/holywisp to the installed holyWisp binary
   ansible.builtin.file:
@@ -151,27 +152,60 @@
     group: root
     mode: "0644"
 
-- name: Install holywisp-vendor-update systemd service and timer
+- name: Install holywisp-vendor-update systemd service
   ansible.builtin.template:
-    src: "{{ item }}.j2"
-    dest: "/etc/systemd/system/{{ item }}"
+    src: holywisp-vendor-update.service.j2
+    dest: /etc/systemd/system/holywisp-vendor-update.service
     owner: root
     group: root
     mode: "0644"
-  loop:
-    - holywisp-vendor-update.service
-    - holywisp-vendor-update.timer
-  register: holywisp_vendor_units
+  register: holywisp_vendor_service_unit
   when: holywisp_vendor_update_enabled | bool
 
-- name: Reload systemd when vendor-update units change
+- name: Install holywisp-vendor-update systemd timer
+  ansible.builtin.template:
+    src: holywisp-vendor-update.timer.j2
+    dest: /etc/systemd/system/holywisp-vendor-update.timer
+    owner: root
+    group: root
+    mode: "0644"
+  register: holywisp_vendor_timer_unit
+  when: holywisp_vendor_update_enabled | bool and holywisp_vendor_update_timer_enabled | bool
+
+- name: Reload systemd when vendor-update units change # noqa: no-handler
   ansible.builtin.systemd:
     daemon_reload: true
-  when: holywisp_vendor_units is defined and holywisp_vendor_units.changed
+  when: >-
+    (holywisp_vendor_service_unit is defined and holywisp_vendor_service_unit.changed)
+    or (holywisp_vendor_timer_unit is defined and holywisp_vendor_timer_unit.changed)
 
 - name: Enable and start holywisp-vendor-update.timer
   ansible.builtin.systemd:
     name: holywisp-vendor-update.timer
     enabled: true
     state: started
-  when: holywisp_vendor_update_enabled | bool
+  when: holywisp_vendor_update_enabled | bool and holywisp_vendor_update_timer_enabled | bool
+
+- name: Disable and remove holywisp-vendor-update.timer when polling timer is off
+  when: not (holywisp_vendor_update_enabled | bool and holywisp_vendor_update_timer_enabled | bool)
+  block:
+    - name: Stop and disable holywisp-vendor-update.timer
+      ansible.builtin.systemd:
+        name: holywisp-vendor-update.timer
+        enabled: false
+        state: stopped
+      register: holywisp_vendor_timer_off
+      failed_when: >-
+        holywisp_vendor_timer_off.failed | default(false)
+        and 'Could not find the requested service' not in (holywisp_vendor_timer_off.msg | default(''))
+
+    - name: Remove holywisp-vendor-update.timer unit file
+      ansible.builtin.file:
+        path: /etc/systemd/system/holywisp-vendor-update.timer
+        state: absent
+      register: holywisp_vendor_timer_removed
+
+    - name: Reload systemd after removing holywisp-vendor-update.timer # noqa: no-handler
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: holywisp_vendor_timer_removed.changed

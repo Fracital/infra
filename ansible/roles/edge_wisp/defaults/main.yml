@@ -197,7 +197,7 @@ holywisp_repo: https://github.com/Fracital/holyWisp.git
 # 2026-12-14 bumped to d14a5b9: wires OpenSSL 3.5 TCP :443 TLS 1.2/1.3 with dynamic SNI
 # backed by Redis (auto-ssl:<domain>:latest), TCP :80 ACME HTTP-01 + HTTPS redirect, and
 # TCP :8080 ClientHello SNI passthrough splitter so OpenResty can be fully retired on edges.
-holywisp_ref: 3ba9861f4749f6fdf784e690efba0e806eb16dd3
+holywisp_ref: d778fd6636bd9a6fc067865b93434ed0f275824d
 # Controller cache for both sources: built binaries, npm downloads, and the
 # per-host configs tasks/verify.yml checks.
 holywisp_build_dir: "{{ lookup('env', 'HOME') }}/.cache/abulxt/holywisp"
@@ -541,8 +541,8 @@ edge_wisp_retire_units: []
 # Off by default so origin hosts (amph) stay Wisp-relay-only; edges turn it on in
 # inventory/group_vars/edge.yml. Renders the OpenResty-mirror filesystem layout under
 # /etc/holywisp/, injects KN_EDGE_NAME/KN_EDGE_TOKEN via EnvironmentFile, configures
-# redis_ssl against terp.db:6380 (DB 0, auto-ssl:*), installs logrotate, and enables
-# the scheduled holywisp-vendor-update.timer.
+# redis_ssl against terp.db:6380 (DB 0, auto-ssl:*), installs logrotate, and manages
+# the optional holywisp-vendor-update service/timer (timer off by default).
 holywisp_edge_layout: false
 holywisp_bin_symlink: /usr/local/bin/holywisp
 holywisp_conf_dir: /etc/holywisp
@@ -570,5 +570,8 @@ holywisp_retire_openresty: false
 holywisp_redis_ssl_db: 0
 holywisp_redis_ssl_key_prefix: "auto-ssl:"
 holywisp_redis_ssl_pubsub: "auto-ssl:invalidate"
+# Installs holywisp-vendor-update.service for on-demand vendored runtime refreshes.
 holywisp_vendor_update_enabled: true
+# Scheduled polling timer is off by default: CI repository_dispatch triggers updates in real time.
+holywisp_vendor_update_timer_enabled: false
 holywisp_vendor_update_calendar: "daily"

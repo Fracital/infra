@@ -1,11 +1,19 @@
-# Apply a playbook to production. Never automatic: it runs when someone starts it
-# (Actions tab, `gh workflow run apply.yml`) or when a hook sends a repository_dispatch
-# event of type `apply`, and then waits for approval on the `production` environment.
+# Apply a playbook to production. Runs when someone starts it (Actions tab,
+# `gh workflow run apply.yml`) or when a hook sends a repository_dispatch event:
+#   - `apply`: manual playbook dispatch (check mode unless client_payload.check is false)
+#   - `holywisp-updated`: payload {sha}; bumps holywisp_ref, runs holywisp -t/-T gate,
+#     deploys edges.yml --tags wisp with zero-downtime reload, and commits/pushes the ref
+#   - `stomp-updated`, `powermouse-updated`, `kewl-updated`, `poppytroppy-updated`,
+#     `fg-updated`: runs the targeted playbook/reload for that service immediately
+# Runs wait for approval on the `production` environment.
 #
 # Hook (any client with a token that can write to this repo):
 #   gh api repos/Fracital/infra/dispatches -f event_type=apply \
 #     -F 'client_payload[playbook]=edges' -F 'client_payload[check]=false'
-# client_payload: playbook (required), limit, tags, check (default true), diff (default false).
+#   gh api repos/Fracital/infra/dispatches -f event_type=holywisp-updated \
+#     -f 'client_payload[sha]=<git-sha>'
+# client_payload: playbook (required for `apply`), limit, tags, check (default true for
+# `apply`, false for service-update events), diff (default false), sha (for `holywisp-updated`).
 #
 # Secrets (environment `production`): INFRA_SSH_KEY and the vars-file secrets listed in
 # scripts/ci-secrets.json. Repository secret: ANSIBLE_PRIVATE_VARS. Variable:
@@ -43,7 +51,14 @@ on:
         type: boolean
         default: false
   repository_dispatch:
-    types: [apply]
+    types:
+      - apply
+      - holywisp-updated
+      - stomp-updated
+      - powermouse-updated
+      - kewl-updated
+      - poppytroppy-updated
+      - fg-updated
 
 permissions:
   contents: read
@@ -58,6 +73,8 @@ jobs:
     name: ansible-playbook
     runs-on: ubuntu-24.04
     environment: production
+    permissions:
+      contents: write
     timeout-minutes: 90
     steps:
       # Inputs reach the shell only through the environment and are checked against an
@@ -66,12 +83,51 @@ jobs:
         id: args
         env:
           EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
           PLAYBOOK: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.playbook || inputs.playbook }}
           LIMIT: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.limit || inputs.limit }}
           TAGS: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.tags || inputs.tags }}
           CHECK: ${{ github.event_name == 'repository_dispatch' && format('{0}', github.event.client_payload.check) || format('{0}', inputs.check) }}
           DIFF: ${{ github.event_name == 'repository_dispatch' && format('{0}', github.event.client_payload.diff) || format('{0}', inputs.diff) }}
+          SHA: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.sha || '' }}
         run: |
+          holywisp_sha=""
+          reload_edge_wisp="false"
+          commit_holywisp_ref="false"
+
+          if [ "$EVENT" = "repository_dispatch" ]; then
+            case "$ACTION" in
+              apply)
+                # Check mode unless a run explicitly asks for false.
+                [ "$CHECK" = "false" ] && check_mode=false || check_mode=true
+                ;;
+              holywisp-updated)
+                if ! [[ $SHA =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+                  echo "::error::holywisp-updated requires a 7-40 char hex client_payload.sha (got '$SHA')"
+                  exit 1
+                fi
+                PLAYBOOK="edges"
+                TAGS="${TAGS:-wisp}"
+                holywisp_sha="$SHA"
+                reload_edge_wisp="true"
+                [ "$CHECK" = "true" ] && check_mode=true || check_mode=false
+                [ "$check_mode" = "false" ] && commit_holywisp_ref="true"
+                ;;
+              stomp-updated|powermouse-updated|kewl-updated|poppytroppy-updated|fg-updated)
+                PLAYBOOK="${PLAYBOOK:-edges}"
+                TAGS="${TAGS:-wisp}"
+                reload_edge_wisp="true"
+                [ "$CHECK" = "true" ] && check_mode=true || check_mode=false
+                ;;
+              *)
+                echo "::error::unsupported repository_dispatch action '$ACTION'"
+                exit 1
+                ;;
+            esac
+          else
+            [ "$CHECK" = "false" ] && check_mode=false || check_mode=true
+          fi
+
           case "$PLAYBOOK" in
             site|origin|edges|wisp|firewall|fail2ban|fracital-origin|dns) ;;
             *) echo "::error::playbook '$PLAYBOOK' is not one of the allowed playbooks"; exit 1 ;;
@@ -82,19 +138,58 @@ jobs:
               echo "::error::$v has characters outside [A-Za-z0-9_.,:!&*-]"; exit 1
             fi
           done
-          # Check mode unless a run explicitly asks for false.
-          [ "$CHECK" = "false" ] && check_mode=false || check_mode=true
           [ "$DIFF" = "true" ] && diff_mode=true || diff_mode=false
           {
+            echo "action=$ACTION"
             echo "playbook=$PLAYBOOK"
             echo "limit=$LIMIT"
             echo "tags=$TAGS"
             echo "check=$check_mode"
             echo "diff=$diff_mode"
+            echo "holywisp_sha=$holywisp_sha"
+            echo "reload_edge_wisp=$reload_edge_wisp"
+            echo "commit_holywisp_ref=$commit_holywisp_ref"
           } >> "$GITHUB_OUTPUT"
-          echo "### $PLAYBOOK (check: $check_mode, diff: $diff_mode, limit: ${LIMIT:-all}, tags: ${TAGS:-all}, via $EVENT)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### $PLAYBOOK (action: ${ACTION:-workflow_dispatch}, check: $check_mode, diff: $diff_mode, limit: ${LIMIT:-all}, tags: ${TAGS:-all}, sha: ${holywisp_sha:-none}, via $EVENT)" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/checkout@v7
+
+      - name: Update holywisp_ref in defaults
+        if: steps.args.outputs.holywisp_sha != ''
+        env:
+          HOLYWISP_SHA: ${{ steps.args.outputs.holywisp_sha }}
+        run: |
+          python3 - "$HOLYWISP_SHA" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          sha = sys.argv[1]
+          path = Path("ansible/roles/edge_wisp/defaults/main.yml")
+          text = path.read_text()
+          updated, count = re.subn(r"^holywisp_ref: .*$", f"holywisp_ref: {sha}", text, count=1, flags=re.M)
+          if count != 1:
+              raise SystemExit("could not locate holywisp_ref in ansible/roles/edge_wisp/defaults/main.yml")
+          path.write_text(updated)
+          PY
+
+      - uses: actions/cache@v6
+        if: steps.args.outputs.holywisp_sha != ''
+        with:
+          path: ~/.cache/abulxt/holywisp-ci
+          key: holywisp-ci-${{ runner.os }}-${{ steps.args.outputs.holywisp_sha }}
+
+      - name: Install holyWisp config gate dependencies
+        if: steps.args.outputs.holywisp_sha != ''
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends cmake ninja-build gcc libcurl4-openssl-dev libssl-dev python3-jinja2
+
+      - name: Validate rendered edge configs with holywisp -t and holywisp -T
+        if: steps.args.outputs.holywisp_sha != ''
+        env:
+          HOLYWISP_REF: ${{ steps.args.outputs.holywisp_sha }}
+        run: bash scripts/check-holywisp-configs.sh
 
       - uses: actions/setup-node@v7
         with:
@@ -159,6 +254,7 @@ jobs:
           TAGS: ${{ steps.args.outputs.tags }}
           CHECK: ${{ steps.args.outputs.check }}
           DIFF: ${{ steps.args.outputs.diff }}
+          HOLYWISP_SHA: ${{ steps.args.outputs.holywisp_sha }}
           # ansible.cfg's ssh_args, with strict host key checking instead of accept-new.
           ANSIBLE_SSH_ARGS: -o ControlMaster=auto -o ControlPersist=10m -o StrictHostKeyChecking=yes -o PreferredAuthentications=publickey -o GSSAPIAuthentication=no
           ANSIBLE_FORCE_COLOR: "1"
@@ -166,9 +262,36 @@ jobs:
           args=("playbooks/$PLAYBOOK.yml")
           [ -n "$LIMIT" ] && args+=(--limit "$LIMIT")
           [ -n "$TAGS" ] && args+=(--tags "$TAGS")
+          [ -n "$HOLYWISP_SHA" ] && args+=(-e "holywisp_ref=$HOLYWISP_SHA")
           [ "$CHECK" = "true" ] && args+=(--check)
           [ "$DIFF" = "true" ] && args+=(--diff)
           ansible-playbook "${args[@]}"
+
+      - name: Zero-downtime edge reload
+        if: steps.args.outputs.reload_edge_wisp == 'true' && steps.args.outputs.check == 'false'
+        working-directory: ansible
+        env:
+          LIMIT: ${{ steps.args.outputs.limit }}
+          ANSIBLE_SSH_ARGS: -o ControlMaster=auto -o ControlPersist=10m -o StrictHostKeyChecking=yes -o PreferredAuthentications=publickey -o GSSAPIAuthentication=no
+          ANSIBLE_FORCE_COLOR: "1"
+        run: |
+          target="${LIMIT:-edge}"
+          ansible "$target" -m ansible.builtin.systemd -a "name=abulxt-edge-wisp.service state=reloaded"
+
+      - name: Commit and push bumped holywisp_ref
+        if: steps.args.outputs.commit_holywisp_ref == 'true'
+        env:
+          HOLYWISP_SHA: ${{ steps.args.outputs.holywisp_sha }}
+        run: |
+          if git diff --quiet ansible/roles/edge_wisp/defaults/main.yml; then
+            echo "holywisp_ref is already at $HOLYWISP_SHA; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ansible/roles/edge_wisp/defaults/main.yml
+          git commit -m "chore(edge_wisp): bump holywisp_ref to ${HOLYWISP_SHA:0:12}"
+          git push origin "HEAD:${GITHUB_REF_NAME:-main}"
 
       - name: Remove the vars files and key
         if: always()
