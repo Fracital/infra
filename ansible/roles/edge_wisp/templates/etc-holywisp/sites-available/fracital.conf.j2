@@ -1,3 +1,17 @@
+# Public holyWisp WebSocket + WebTransport relay endpoint (holywisp.fracit.al).
+# Exact server_name takes precedence over *.fracit.al below.
+server {
+    listen 443;
+    server_name holywisp.fracit.al;
+    cors on;
+
+    wisp / {
+        protocols v1 v2 webtransport websocket;
+        x_real_ip on;
+        egress public_only;
+    }
+}
+
 # Fracital edge proxy (terp HTTPS origin with X-FRX-Edge-Token) + Wisp relay.
 # TLS, HTTP/2, HTTP/3 (QUIC), SO_REUSEPORT, Safari compatibility, and vendored runtimes
 # are enabled by default.
