@@ -68,46 +68,41 @@ Ansible reaches the guests with `ProxyJump root@91.199.82.174` (`group_vars/divi
 
 ## Guest tags
 
-Every guest's Proxmox tags follow one scheme, in this order (the UI shows them in config order,
-`tag-style ordering=config` in `/etc/pve/datacenter.cfg`, which also holds the colours):
+Every guest's Proxmox tags follow one rainbow order (`tag-style: shape=full,ordering=config` in
+`/etc/pve/datacenter.cfg`), updated 2026-12-15 across all 15 guests on `divide`:
 
-1. **Role**, exactly one: `edge`, `origin`, `app`, `game`, `gateway`, `vpn`, `ci`, `dev`, `desktop`,
-   `template`.
-2. **Project**, where the guest belongs to one: `abulxt`, `fracital`, `wisp-baby`, `holyunb`,
-   `krunk`, `blockshooter`, `eaglercraft`, `estro`, `eli-gift`.
-3. **How traffic gets in**, any of: `in-edge` (served through the edge, directly or by way of
-   amph), `in-tunnel` (runs the cloudflared tunnel; only the edge since 2026-11-17), `in-dnat` (a port forward on divide, "NAT"
-   below).
-4. **How it gets out**, when not plain NAT: `out-mullvad` (may use mull), `out-warp` (the edge's
-   WARP tunnels).
+1. **Primary project/function tag** (tag 1 on each guest): steps through a 15-stop RGB rainbow
+   from top (`100`) to bottom (`9000`) in the Proxmox tree (`#ff1744` crimson red through orange,
+   yellow, lime, emerald, mint, cyan, sky blue, cobalt, indigo, violet, purple, magenta, to `#ff4081`
+   rose pink).
+2. **Secondary role or service tags**: `eli-gift`, `mullvad`, `wireguard`, `origin`, `ci`, `deploy`,
+   `dev`, `xrdp`, `postgres`, `redis`, `game`, `app`, `debian`.
+3. **Traffic tags**: `in-edge` (served through the edge), `in-dnat` (port forward on `divide`),
+   `in-tunnel` (`cloudflared` tunnel), `out-mullvad` (egress through `mull`), `out-warp` (egress
+   through edge WARP tunnels).
 
-The software a guest runs is its name and the table above, not a tag.
+| Guest                     | Primary hex | Tags                                        |
+| ------------------------- | ----------- | ------------------------------------------- |
+| vault (CT 100)            | `#ff1744`   | `secrets` `eli-gift` `in-edge`              |
+| mull (VM 101)             | `#ff5722`   | `egress` `mullvad` `in-dnat`                |
+| chat (CT 106)             | `#ff8f00`   | `estro` `in-edge` `out-mullvad`             |
+| kru (CT 120)              | `#ffd600`   | `krunk` `origin` `in-edge` `in-dnat`        |
+| wg (CT 200)               | `#aeea00`   | `vpn` `wireguard` `in-dnat`                 |
+| edge (CT 201)             | `#00e676`   | `holywisp` `in-dnat` `in-tunnel` `out-warp` |
+| ci (CT 208)               | `#00e5a0`   | `runners` `ci` `deploy`                     |
+| amph (CT 213)             | `#00e5ff`   | `abulxt` `origin` `in-edge` `out-mullvad`   |
+| terp (CT 216)             | `#00b0ff`   | `fracital` `origin` `in-edge` `in-dnat`     |
+| devbox (CT 218)           | `#2979ff`   | `devbox` `dev` `xrdp`                       |
+| db (CT 219)               | `#536dfe`   | `database` `postgres` `redis`               |
+| kewl (CT 221)             | `#7c4dff`   | `kewl` `game` `in-tunnel`                   |
+| snootbox (CT 222)         | `#aa00ff`   | `snootbox` `dev` `xrdp`                     |
+| splash (CT 223)           | `#f50057`   | `splash` `app` `in-edge`                    |
+| debian-template (VM 9000) | `#ff4081`   | `template` `debian`                         |
 
-| Guest                  | Tags                                          |
-| ---------------------- | --------------------------------------------- |
-| vault (100)            | `app` `eli-gift` `in-edge`                    |
-| mull (101)             | `gateway` `in-dnat`                           |
-| eagler (104)           | `game` `eaglercraft` `in-edge` `in-dnat`      |
-| chat (106)             | `app` `estro` `in-edge` `out-mullvad`         |
-| guca (117)             | `app` `eli-gift` `in-edge`                    |
-| kru (120)              | `origin` `krunk` `in-edge` `in-dnat`          |
-| mac (126)              | `ci`                                          |
-| wg (200)               | `vpn` `in-dnat`                               |
-| edge (201)             | `edge` `in-dnat` `in-tunnel` `out-warp`       |
-| blockshooter (202)     | `game` `blockshooter` `in-edge` `in-dnat`     |
-| kn (203)               | `game` `krunk` `in-dnat` (stopped 2026-12-15) |
-| holy (205)             | `origin` `holyunb` `in-edge`                  |
-| fg (206)               | `game` `eli-gift` `in-edge`                   |
-| ci (208)               | `ci`                                          |
-| amph (213)             | `origin` `abulxt` `in-edge` `out-mullvad`     |
-| terp (216)             | `origin` `fracital` `in-edge` `in-dnat`       |
-| devbox (218)           | `dev` (since 2026-11-22)                      |
-| templates (9000, 9001) | `template`                                    |
-
-Checked against divide on 2026-11-22 (`pvesh get /cluster/resources --type vm`): every guest has
-tags. fun (105), fum (110) and giftshop (111) are gone (destroyed 2026-11-22, 2026-11-22 and
-2026-11-18), and so is the `legacy` tag fun and fum carried (out of the colour map since
-2026-11-22).
+Checked against `divide` on 2026-12-15 (`pvesh get /cluster/resources --type vm`): all 15 guests
+carry tags defined in `/etc/pve/datacenter.cfg`. Removed retired guests from this table (`eagler`,
+`guca`, `mac`, `bs`, `kn`, `holy`, `fg`, and `ubuntu-template`), along with the legacy `gateway` and
+`desktop` color entries.
 
 ## Cleanup (2026-11-22)
 
