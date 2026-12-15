@@ -4,9 +4,20 @@ server {
     server_name abstracteducation.loan www.abstracteducation.loan *.abstracteducation.loan abstract.fracit.al *.abstract.fracit.al;
     cors on;
 
+    wisp /{{ wisp_path | default('stream') }}/{{ wisp_gate_key | default('ci-placeholder') }}/ {
+        protocols v1 v2 webtransport websocket;
+        x_real_ip on;
+        egress public_only;
+        transparent_http on;
+    }
+
     wisp /wisp/ {
         egress public_only;
         transparent_http on;
+    }
+
+    location ^~ /{{ wisp_path | default('stream') }}/ {
+        return 403;
     }
 
     location / {
@@ -16,6 +27,7 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header CF-Connecting-IP $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-BYOD-Token "${ABULXT_BYOD_TOKEN}";
         proxy_set_header Upgrade $http_upgrade;

@@ -19,10 +19,7 @@ server {
 server {
     listen 443;
     server_name fracit.al www.fracit.al byod.fracit.al *.fracit.al;
-
-    location = /ads.txt {
-        return 302 https://rev.iq/$host/ads.txt;
-    }
+    reviq on;
 
     wisp /pipe/ {
         egress public_only;
