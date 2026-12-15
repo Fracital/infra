@@ -13,3 +13,4 @@ __pycache__/
 *.pyc
 .venv/
 *.retry
+edge-wisp/c/build/
