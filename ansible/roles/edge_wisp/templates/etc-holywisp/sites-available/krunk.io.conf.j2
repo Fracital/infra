@@ -110,38 +110,9 @@ server {
     }
 }
 
-# 5. assets.krunk.io: Static assets + client builds with CORP cross-origin for COEP compatibility.
-server {
-    listen 443;
-    server_name assets.krunk.io;
-    cors on;
-
-    add_header Cross-Origin-Resource-Policy "cross-origin" always;
-
-    location /updates/client/builds/ {
-        proxy_pass https://kn_assets_origin;
-        proxy_http_version 1.1;
-        proxy_buffering off;
-        proxy_ssl_server_name on;
-        proxy_ssl_name {{ krunkio_origin_sni | default('kn-origin.krunk.io') }};
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-KN-Edge "${KN_EDGE_NAME}";
-        proxy_set_header X-KN-Edge-Token "${KN_EDGE_TOKEN}";
-    }
-
-    location / {
-        proxy_pass https://kn_assets_origin;
-        proxy_http_version 1.1;
-        proxy_buffering off;
-        proxy_ssl_server_name on;
-        proxy_ssl_name {{ krunkio_origin_sni | default('kn-origin.krunk.io') }};
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-KN-Edge "${KN_EDGE_NAME}";
-        proxy_set_header X-KN-Edge-Token "${KN_EDGE_TOKEN}";
-    }
-}
+# 5. assets.krunk.io is served directly by Cloudflare Pages (krunknative-assets-a.pages.dev),
+# not by edge. Leaving a server_name block here causes holyWisp's Tier 1 Wisp short-circuit
+# to dial 127.0.0.1:443 (where edge has no assets.krunk.io cert) instead of Cloudflare Pages.
 
 # 6. dl.krunk.io: Desktop client updater + downloads (no COEP, Range 206 + CORS on).
 server {
