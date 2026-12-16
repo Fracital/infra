@@ -326,3 +326,7 @@
     - "{{ edge_wisp_dir }}/wispurr"
     - /etc/abulxt/wispurr.json
   when: edge_wisp_remove_wispurr | bool
+
+- name: Provision per-service scoped CI deploy gates
+  ansible.builtin.import_tasks: deploy_gates.yml
+  when: holywisp_deploy_sites | length > 0

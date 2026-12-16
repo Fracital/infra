@@ -575,6 +575,8 @@ holywisp_redis_ssl_key_prefix: "auto-ssl:"
 holywisp_redis_ssl_pubsub: "auto-ssl:invalidate"
 # Installs holywisp-vendor-update.service for on-demand vendored runtime refreshes.
 holywisp_vendor_update_enabled: true
+# Scoped per-service CI deploy users on edge (each entry: { name: "powermouse", pubkey: "ssh-ed25519 ..." }).
+holywisp_deploy_sites: []
 # Scheduled polling timer is off by default: CI repository_dispatch triggers updates in real time.
 holywisp_vendor_update_timer_enabled: false
 holywisp_vendor_update_calendar: "daily"

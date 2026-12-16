@@ -1,0 +1,60 @@
+#!/bin/sh
+# Scoped atomic static-site deploy gate for holyWisp edge (172.16.5.10).
+# Invoked via authorized_keys command="/usr/local/sbin/edge-site-deploy-gate <site>",restrict.
+# Streams a .tar.gz archive from stdin into /srv/edge-sites/<site>/releases/<ts>-<pid>
+# and atomically swaps /srv/edge-sites/<site>/current via mv -Tf.
+set -eu
+
+site="${1:-}"
+case "$site" in
+  ""|*[!a-z0-9_-]*)
+    echo "error: invalid site name" >&2
+    exit 2
+    ;;
+esac
+
+base="/srv/edge-sites/${site}"
+releases="${base}/releases"
+lockfile="${base}/.deploy.lock"
+
+if [ ! -d "$releases" ]; then
+  echo "error: site root ${releases} does not exist" >&2
+  exit 1
+fi
+
+# Serialize concurrent deploys for this site
+exec 9>"$lockfile"
+flock -w 60 9
+
+ts="$(date -u +%Y%m%dT%H%M%SZ)"
+rel="${ts}-$$"
+stage="${releases}/.${rel}.staging"
+target="${releases}/${rel}"
+
+cleanup() {
+  rm -rf "$stage"
+}
+trap cleanup EXIT
+
+mkdir -p "$stage"
+tar --no-same-owner --no-same-permissions -xzf - -C "$stage"
+
+if [ ! -f "${stage}/index.html" ]; then
+  echo "error: tarball missing index.html at archive root; aborting swap" >&2
+  exit 1
+fi
+
+chgrp -R abulxt-wisp "$stage" 2>/dev/null || true
+chmod -R a+rX,go-w "$stage"
+
+mv "$stage" "$target"
+trap - EXIT
+
+ln -sfn "releases/${rel}" "${base}/.current.next"
+mv -Tf "${base}/.current.next" "${base}/current"
+
+# Keep the 3 most recent releases for instant rollback
+# shellcheck disable=SC2012
+ls -1dt "${releases}"/*/ 2>/dev/null | tail -n +4 | xargs -r rm -rf --
+
+echo "deployed ${site} -> releases/${rel}"

@@ -1,0 +1,81 @@
+---
+# Reusable per-service scoped CI deploy users on edge (172.16.5.10).
+# Each entry in holywisp_deploy_sites has: { name: "powermouse", pubkey: "ssh-ed25519 ..." }
+# Creates deploy-<name>, /srv/edge-sites/<name>/{releases,.ssh}, and pins SSH to
+# /usr/local/sbin/edge-site-deploy-gate <name> with zero shell access and atomic mv -Tf swaps.
+
+- name: Install the edge-site-deploy-gate script
+  ansible.builtin.copy:
+    src: edge-site-deploy-gate
+    dest: /usr/local/sbin/edge-site-deploy-gate
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create /srv/edge-sites root
+  ansible.builtin.file:
+    path: /srv/edge-sites
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create per-service scoped deploy users
+  ansible.builtin.user:
+    name: "deploy-{{ item.name }}"
+    system: true
+    shell: /bin/sh
+    home: "/srv/edge-sites/{{ item.name }}"
+    create_home: false
+    groups:
+      - "{{ edge_wisp_user }}"
+    append: true
+  loop: "{{ holywisp_deploy_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Create per-service base and releases directories
+  ansible.builtin.file:
+    path: "/srv/edge-sites/{{ item.name }}/releases"
+    state: directory
+    owner: "deploy-{{ item.name }}"
+    group: "{{ edge_wisp_user }}"
+    mode: "0750"
+  loop: "{{ holywisp_deploy_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Ensure per-service base directory ownership and mode
+  ansible.builtin.file:
+    path: "/srv/edge-sites/{{ item.name }}"
+    state: directory
+    owner: "deploy-{{ item.name }}"
+    group: "{{ edge_wisp_user }}"
+    mode: "0750"
+  loop: "{{ holywisp_deploy_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Create per-service .ssh directories
+  ansible.builtin.file:
+    path: "/srv/edge-sites/{{ item.name }}/.ssh"
+    state: directory
+    owner: "deploy-{{ item.name }}"
+    group: "{{ edge_wisp_user }}"
+    mode: "0700"
+  loop: "{{ holywisp_deploy_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Install restricted authorized_keys for each deploy user
+  ansible.builtin.copy:
+    content: >-
+      command="/usr/local/sbin/edge-site-deploy-gate {{ item.name }}",restrict {{ item.pubkey }}
+    dest: "/srv/edge-sites/{{ item.name }}/.ssh/authorized_keys"
+    owner: "deploy-{{ item.name }}"
+    group: "{{ edge_wisp_user }}"
+    mode: "0600"
+  loop: "{{ holywisp_deploy_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.pubkey is defined and item.pubkey | length > 0
