@@ -3,6 +3,7 @@ server {
     listen 443;
     server_name holyunb.locker www.holyunb.locker *.holyunb.locker;
     cors on;
+    reviq on;
 
     site /srv/static/website2/dist/client {
         preset astro;
