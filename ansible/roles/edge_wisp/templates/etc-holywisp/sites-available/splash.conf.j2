@@ -1,8 +1,7 @@
-# Splash origin proxy (CT 223, 172.16.5.223:8080) + Wisp relay.
+# Splash origin proxy (CT 223, 172.16.5.223:4780) + Wisp relay.
 server {
     listen 443;
     server_name splash.internal;
-    cors on;
 
     wisp /{{ wisp_path | default('stream') }}/{{ wisp_gate_key | default('ci-placeholder') }}/ {
         protocols v1 v2 webtransport websocket;
@@ -21,7 +20,7 @@ server {
     }
 
     location / {
-        proxy_pass http://{{ splash_origin_ip | default('172.16.5.223') }}:{{ splash_origin_port | default(8080) }};
+        proxy_pass http://{{ splash_origin_ip | default('172.16.5.223') }}:{{ splash_origin_port | default(4780) }};
         proxy_http_version 1.1;
         proxy_buffering off;
         proxy_set_header Host $host;
