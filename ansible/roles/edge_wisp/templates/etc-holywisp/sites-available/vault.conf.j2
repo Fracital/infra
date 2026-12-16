@@ -1,0 +1,16 @@
+# Vault (v.eli.gift): native C11 Bitwarden / Vaultwarden 1.37.1 compatible server.
+# Retires standalone CT 100 (vault, 172.16.5.63).
+server {
+    listen 443;
+    server_name v.eli.gift;
+
+    use vault /var/lib/vaultwarden/data;
+
+    site /var/lib/vaultwarden/web-vault {
+        preset static;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

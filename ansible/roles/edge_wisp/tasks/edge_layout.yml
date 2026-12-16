@@ -164,12 +164,22 @@
       - libpq5
       - libhiredis1.1.0
       - libmariadb3
+      - libsqlite3-0
     state: present
 
 - name: Render /etc/holywisp/krunknative.env (krunkbox paths for libhw_krunknative.so)
   ansible.builtin.template:
     src: etc-holywisp/krunknative.env.j2
     dest: "{{ holywisp_conf_dir }}/krunknative.env"
+    owner: root
+    group: "{{ edge_wisp_user }}"
+    mode: "0640"
+  notify: restart edge wisp
+
+- name: Render /etc/holywisp/vault.env (Bitwarden / Vaultwarden domain and signup policy)
+  ansible.builtin.template:
+    src: etc-holywisp/vault.env.j2
+    dest: "{{ holywisp_conf_dir }}/vault.env"
     owner: root
     group: "{{ edge_wisp_user }}"
     mode: "0640"

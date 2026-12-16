@@ -30,6 +30,7 @@ EnvironmentFile=-{{ holywisp_conf_dir }}/website2.env
 EnvironmentFile=-{{ holywisp_conf_dir }}/fracital.env
 EnvironmentFile=-{{ holywisp_conf_dir }}/krunknative.env
 EnvironmentFile=-{{ holywisp_conf_dir }}/kewl.env
+EnvironmentFile=-{{ holywisp_conf_dir }}/vault.env
 RuntimeDirectory=holywisp
 RuntimeDirectoryMode=0755
 {% endif %}
@@ -73,7 +74,7 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 {% if holywisp_edge_layout | bool %}
-ReadWritePaths={{ edge_wisp_dir }}/data {{ holywisp_log_dir }} {{ holywisp_cache_dir }} {{ holywisp_vendor_dir }} -/var/lib/fg-api -/var/lib/poppytroppy
+ReadWritePaths={{ edge_wisp_dir }}/data {{ holywisp_log_dir }} {{ holywisp_cache_dir }} {{ holywisp_vendor_dir }} -/var/lib/fg-api -/var/lib/poppytroppy -/var/lib/vaultwarden/data
 {% else %}
 ReadWritePaths={{ edge_wisp_dir }}/data
 {% endif %}
