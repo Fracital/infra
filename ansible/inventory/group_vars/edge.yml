@@ -85,11 +85,11 @@ edge_firewall_dropins:
     priority: 50
     source: ansible inventory/group_vars/edge.yml
     comment:
-      - "abulxt public ports: nginx http/https (tcp 80/443), holyWisp WebTransport (udp 443),"
-      - "tcp 8080 (SNI split: mcnode Wings via amph, everything else to blockshooter)."
+      - "abulxt public ports: inbound SMTP (tcp 25, fracit.al edge-mail), http/https (tcp 80/443),"
+      - "holyWisp WebTransport (udp 443), tcp 8080 (SNI split: mcnode Wings via amph, blockshooter)."
       - "divide DNATs these to the edge."
       - "No 53: PowerDNS (roles/edge_dns) is retired, the byod names are Cloudflare records."
-    tcp: [80, 443, 8080]
+    tcp: [25, 80, 443, 8080]
     udp: [443]
 
 # --- fail2ban (contract vars: group_vars/abulxt.yml) ---
