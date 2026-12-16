@@ -199,7 +199,7 @@ holywisp_repo: https://github.com/Fracital/holyWisp.git
 # TCP :8080 ClientHello SNI passthrough splitter so OpenResty can be fully retired on edges.
 # 2026-12-16 bumped to a9b8d9f: Vaultwarden native module (`use vault <dir> no_register;`)
 # supporting no_register flag to lock down public signups on v.eli.gift.
-holywisp_ref: 3c9838a9ff0634272090e2ccc830bbdb4d93bb23
+holywisp_ref: 2737cf5db822c388e8a3003352827f9e5f696c98
 # Controller cache for both sources: built binaries, npm downloads, and the
 # per-host configs tasks/verify.yml checks.
 holywisp_build_dir: "{{ lookup('env', 'HOME') }}/.cache/abulxt/holywisp"
