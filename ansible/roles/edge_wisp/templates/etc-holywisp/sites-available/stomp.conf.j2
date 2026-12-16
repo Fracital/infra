@@ -1,0 +1,37 @@
+# powerMouse / STomp (stomp.fracit.al, powermouse.fracit.al) served natively by holyWisp.
+server {
+    listen 443;
+    server_name stomp.fracit.al powermouse.fracit.al;
+
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Service-Worker-Allowed "/" always;
+    add_header Origin-Agent-Cluster "?1" always;
+
+    site /var/www/powermouse {
+        preset static;
+    }
+
+    wisp /wisp/ {
+        protocols v1 v2 webtransport websocket;
+        x_real_ip on;
+        egress public_only;
+        transparent_http on;
+    }
+
+    wisp /pipe/ {
+        protocols v1 v2 webtransport websocket;
+        x_real_ip on;
+        egress public_only;
+        transparent_http on;
+    }
+{% if fracital_enabled | default(false) and fracital_wisp_path is defined and fracital_wisp_gate_key is defined %}
+
+    wisp /{{ fracital_wisp_path }}/{{ fracital_wisp_gate_key }}/ {
+        protocols v1 v2 webtransport websocket;
+        x_real_ip on;
+        egress public_only;
+        transparent_http on;
+    }
+{% endif %}
+}

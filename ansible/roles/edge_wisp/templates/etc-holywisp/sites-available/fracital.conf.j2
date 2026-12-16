@@ -12,7 +12,7 @@ server {
     }
 }
 
-# Fracital edge proxy (terp HTTPS origin with X-FRX-Edge-Token) + Wisp relay.
+# Fracital native holyWisp edge site + C11 API/Discord bot + C11 holt + Wisp relay.
 # TLS, HTTP/2, HTTP/3 (QUIC), SO_REUSEPORT, Safari compatibility, and vendored runtimes
 # are enabled by default.
 # Note: COOP/COEP are intentionally omitted on Fracital (breaks RevIQ/GPT ads and OAuth popups).
@@ -20,6 +20,13 @@ server {
     listen 443;
     server_name fracit.al www.fracit.al byod.fracit.al *.fracit.al;
     reviq on;
+
+    site /var/www/fracital {
+        preset vite-spa;
+    }
+
+    use fracital_bot;
+    use holt;
 
     wisp /pipe/ {
         egress public_only;
@@ -44,20 +51,5 @@ server {
 
     location ^~ /{{ wisp_path | default('stream') }}/ {
         return 403;
-    }
-
-    location / {
-        proxy_pass https://fracital_origin;
-        proxy_http_version 1.1;
-        proxy_buffering off;
-        proxy_ssl_server_name on;
-        proxy_ssl_name {{ fracital_origin_sni | default('fracital-origin') }};
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header X-FRX-Edge-Token "${FRX_EDGE_TOKEN}";
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
     }
 }

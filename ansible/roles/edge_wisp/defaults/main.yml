@@ -562,6 +562,7 @@ holywisp_edge_sites:
   - flyinggorilla.conf
   - pages.eli.gift.conf
   - snootyrecords.conf
+  - stomp.conf
   - vibeos.conf
   - edge-services.conf
 holywisp_enabled_sites: "{{ holywisp_edge_sites }}"
