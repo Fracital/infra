@@ -197,7 +197,9 @@ holywisp_repo: https://github.com/Fracital/holyWisp.git
 # 2026-12-14 bumped to d14a5b9: wires OpenSSL 3.5 TCP :443 TLS 1.2/1.3 with dynamic SNI
 # backed by Redis (auto-ssl:<domain>:latest), TCP :80 ACME HTTP-01 + HTTPS redirect, and
 # TCP :8080 ClientHello SNI passthrough splitter so OpenResty can be fully retired on edges.
-holywisp_ref: 7d29d8f43cacd63f3df354850e6f8f392ee69066
+# 2026-12-16 bumped to a9b8d9f: Vaultwarden native module (`use vault <dir> no_register;`)
+# supporting no_register flag to lock down public signups on v.eli.gift.
+holywisp_ref: a9b8d9f1067b4c79d445e9f074809334beb4c3ec
 # Controller cache for both sources: built binaries, npm downloads, and the
 # per-host configs tasks/verify.yml checks.
 holywisp_build_dir: "{{ lookup('env', 'HOME') }}/.cache/abulxt/holywisp"

@@ -52,6 +52,7 @@ authorization, like any other live host (AGENTS.md "Servers").
 | 172.16.5.47  | kru (CT 120)          | stopped 2026-12-16; KrunkNative krunkbox, kn-brain, static sites, and resi/phone SSH moved onto edge (CT 201, 172.16.5.10)           |
 | 172.16.5.48  | blockshooter (CT 202) | blockshooter relay (`[bs_ct_divide]`)                                                                                                |
 | 172.16.5.62  | terp (CT 216)         | Fracital origin, was VM 116 (moved from meal 2026-11-16)                                                                             |
+| 172.16.5.63  | vault (CT 100)        | stopped 2026-12-16; Vaultwarden (`v.eli.gift`) migrated onto edge (CT 201, 172.16.5.10) native holyWisp `vault` module               |
 | 172.16.5.64  | chat                  | estro.help backend (`host_vars/amph.yml` `estro_upstream`)                                                                           |
 | 172.16.5.78  | giftshop (VM 111)     | destroyed 2026-11-18 (see "giftshop: retired" below)                                                                                 |
 | 172.16.5.79  | holy (CT 205)         | holyunb.locker site (website2 :8080), was VM 127                                                                                     |
@@ -740,17 +741,17 @@ leaves the running connector alone.
   `/etc/cloudflared/divide-edge.env` (mode 600, never in the unit or the process list).
 - **Ingress is remotely managed** (Cloudflare, Zero Trust, Networks, Tunnels, `divide-edge`):
 
-| Hostname                    | Service                   | Notes                                                            |
-| --------------------------- | ------------------------- | ---------------------------------------------------------------- |
-| `holy.eli.gift`             | `http://172.16.5.79:8080` | website2                                                         |
-| `g.eli.gift`                | `http://172.16.5.38:80`   | guca's nginx (Guacamole)                                         |
-| `v.eli.gift`                | `http://172.16.5.63:80`   | vault's nginx; its tunnel vhost also listens on 172.16.5.63:80   |
-| `chat.eli.gift`             | `http://172.16.5.64:80`   | chat                                                             |
-| `krunker.party`             | `https://127.0.0.1:443`   | the edge's krunk.io relay as `assets.krunk.io`, `noTLSVerify`    |
-| `coordinator.krunker.party` | `https://127.0.0.1:443`   | as `coordinator.krunk.io` (`originServerName`, `httpHostHeader`) |
-| `matchmaker.krunker.party`  | `https://127.0.0.1:443`   | as `matchmaker.krunk.io`                                         |
-| `kru.eli.gift`              | `http://172.16.5.47:80`   | kru's nginx vhost `kru-eli-gift.conf` to krunkbox (see below)    |
-| anything else               | `http_status:404`         |                                                                  |
+| Hostname                    | Service                   | Notes                                                                                                     |
+| --------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `holy.eli.gift`             | `http://172.16.5.79:8080` | website2                                                                                                  |
+| `g.eli.gift`                | `http://172.16.5.38:80`   | guca's nginx (Guacamole)                                                                                  |
+| `v.eli.gift`                | `https://127.0.0.1:443`   | native holyWisp `vault` module on edge (migrated from CT 100 `172.16.5.63` on 2026-12-16, CT 100 stopped) |
+| `chat.eli.gift`             | `http://172.16.5.64:80`   | chat                                                                                                      |
+| `krunker.party`             | `https://127.0.0.1:443`   | the edge's krunk.io relay as `assets.krunk.io`, `noTLSVerify`                                             |
+| `coordinator.krunker.party` | `https://127.0.0.1:443`   | as `coordinator.krunk.io` (`originServerName`, `httpHostHeader`)                                          |
+| `matchmaker.krunker.party`  | `https://127.0.0.1:443`   | as `matchmaker.krunk.io`                                                                                  |
+| `kru.eli.gift`              | `http://172.16.5.47:80`   | kru's nginx vhost `kru-eli-gift.conf` to krunkbox (see below)                                             |
+| anything else               | `http_status:404`         |                                                                                                           |
 
 The krunker.party names ride the edge's own krunk.io relay (OpenResty to kru :443 with the
 pinned certificate and `X-KN-Edge-Token`), because kru's apps listen on `127.0.0.1` only. The

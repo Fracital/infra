@@ -4,7 +4,7 @@ server {
     listen 443;
     server_name v.eli.gift;
 
-    use vault /var/lib/vaultwarden/data;
+    use vault /var/lib/vaultwarden/data no_register;
 
     site /var/lib/vaultwarden/web-vault {
         preset static;
