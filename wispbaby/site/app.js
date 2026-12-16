@@ -1163,28 +1163,32 @@ function drawChart(slid) {
 	}
 	frag.append(xg);
 
-	// The bands, bottom to top, inside the clip. The 10 min view slides new samples in.
+	// Draw largest-peak series in back and smaller-peak series in front, all on a shared 0-baseline
+	// so every series rises strictly according to its own Mbps.
 	const clipped = svgEl('g', {
 		'clip-path': 'url(#chart-clip)',
 		transform: `translate(${CH.left} ${CH.top})`,
 	});
 	const bands = svgEl('g', { class: 'chart-bands' });
-	g.bands.forEach((b, i) => {
+	const order = g.bands
+		.map((b, i) => ({ b, i }))
+		.sort((a, b) => (b.b.peak || 0) - (a.b.peak || 0));
+	for (const { b, i } of order) {
 		bands.append(
 			svgEl('path', {
 				d: b.area,
 				class: `band-area ${seriesClass(keys[i], i)}`,
 			}),
 		);
-	});
-	g.bands.forEach((b, i) => {
+	}
+	for (const { b, i } of order) {
 		bands.append(
 			svgEl('path', {
 				d: b.line,
 				class: `band-line ${seriesClass(keys[i], i)}`,
 			}),
 		);
-	});
+	}
 	clipped.append(bands);
 	frag.append(clipped);
 
@@ -1258,21 +1262,18 @@ function drawHover(i) {
 	const cross = layer.querySelector('.chart-cross');
 	cross.setAttribute('x1', x);
 	cross.setAttribute('x2', x);
-	let acc = 0;
 	const marks = layer.querySelectorAll('.chart-mark');
 	keys.forEach((s, k) => {
 		const v = Number(w.values[s][i]) || 0;
-		acc += v;
 		marks[k].setAttribute('cx', x);
-		marks[k].setAttribute('cy', g.y(acc));
-		// A zero band has no top of its own: its dot would sit on the band below's.
+		marks[k].setAttribute('cy', g.y(v));
 		marks[k].setAttribute('visibility', v > 0 ? 'inherit' : 'hidden');
 	});
 
-	// Values lead, names follow; top band first, as the stack reads.
+	// Highest throughput first so the dominant series leads the tooltip.
 	const rows = keys
 		.map((s, k) => ({ s, k, v: Number(w.values[s][i]) || 0 }))
-		.reverse();
+		.sort((a, b) => b.v - a.v);
 	const head = document.createElement('p');
 	head.className = 'tip-head';
 	const tt = document.createElement('strong');

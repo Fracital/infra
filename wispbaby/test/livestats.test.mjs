@@ -98,18 +98,18 @@ test('totalAt sums the sites and tells no data from zero', () => {
 	assert.equal(ls.totalAt(w, 2), 12);
 });
 
-test('stackGeometry stacks bands bottom to top and skips the empty start', () => {
+test('stackGeometry plots zero-baseline proportional bands and skips the empty start', () => {
 	const w = ls.emptyWindow(2000, 4, 6000, ['a', 'b']);
 	w.values.a = [null, 1e9, 1e9, 2e9];
-	w.values.b = [null, 1e9, 2e9, 2e9];
+	w.values.b = [null, 1e9, 2e9, 4e9];
 	const g = ls.stackGeometry(w, ['a', 'b'], 300, 100);
 	assert.equal(g.yMax, 4e9);
 	assert.equal(g.from, 1);
 	assert.equal(g.bands.length, 2);
-	// a's top at slot 3 is 2 Gbps (y 50); b's top is 4 Gbps (y 0); both start at slot 1 (x 100).
+	// Both series start from baseline 0 (y 100): a rises to 2 Gbps (y 50), b rises to 4 Gbps (y 0).
 	assert.match(g.bands[0].line, /^M100 75L200 75L300 50$/);
-	assert.match(g.bands[1].line, /^M100 50L200 25L300 0$/);
-	assert.ok(g.bands[1].area.endsWith('L100 75Z'));
+	assert.match(g.bands[1].line, /^M100 75L200 50L300 0$/);
+	assert.ok(g.bands[1].area.endsWith('L100 100Z'));
 	assert.equal(ls.slotAt(160, 300, 4), 2);
 	assert.equal(ls.slotAt(-50, 300, 4), 0);
 	assert.equal(ls.slotAt(999, 300, 4), 3);
@@ -118,20 +118,20 @@ test('stackGeometry stacks bands bottom to top and skips the empty start', () =>
 test('stackGeometry strokes a band only where it has height', () => {
 	const w = ls.emptyWindow(2000, 5, 8000, ['a', 'other']);
 	w.values.a = [1e9, 1e9, 1e9, 1e9, 1e9];
-	// Zero throughout: no line, so it can't paint over a's top edge.
+	// Zero throughout: no line, sits on the 0 baseline (y 100).
 	w.values.other = [0, 0, 0, 0, 0];
 	let g = ls.stackGeometry(w, ['a', 'other'], 400, 100, { minMax: 0 });
 	assert.equal(g.bands[1].line, '');
-	assert.match(g.bands[1].area, /^M0 0L100 0/);
+	assert.match(g.bands[1].area, /^M0 100L100 100/);
 	assert.match(g.bands[0].line, /^M0 0L100 0L200 0L300 0L400 0$/);
-	// Non-zero at slot 2 only: the rise and fall around it, nothing over the flat parts.
+	// Non-zero at slot 2 only: rises from baseline 0 to 1 Gbps (y 0) and back to 0 (y 100).
 	w.values.other = [0, 0, 1e9, 0, 0];
 	g = ls.stackGeometry(w, ['a', 'other'], 400, 100, { minMax: 0 });
-	assert.match(g.bands[1].line, /^M100 50L200 0L300 50$/);
+	assert.match(g.bands[1].line, /^M100 100L200 0L300 100$/);
 	// Two separate bumps: two subpaths.
 	w.values.other = [1e9, 0, 0, 0, 1e9];
 	g = ls.stackGeometry(w, ['a', 'other'], 400, 100, { minMax: 0 });
-	assert.match(g.bands[1].line, /^M0 0L100 50M300 50L400 0$/);
+	assert.match(g.bands[1].line, /^M0 0L100 100M300 100L400 0$/);
 });
 
 test('timeTicks: relative labels for 10 min, local hours and days for the long views', () => {
@@ -300,13 +300,17 @@ test('sharedPeak keeps low-traffic views proportional to high-traffic views and 
 	// 0.1 Mbps on a 300+ Mbps axis sits within 1 px of the bottom (height 200), not full height.
 	assert.ok(gQuiet.y(1e5) > 199);
 	assert.ok(gBusy.y(3e8) <= 50);
-	// A sub-pixel sliver stacked on top of a 300 Mbps band does not stroke over the band below.
-	const stacked = ls.emptyWindow(2000, 3, 6000, ['big', 'tiny']);
-	stacked.values.big = [3e8, 3e8, 3e8];
-	stacked.values.tiny = [1e5, 1e5, 1e5];
-	const gs = ls.stackGeometry(stacked, ['big', 'tiny'], 300, 200, {
+	// Low-traffic stomp (4 Mbps / 0.1 Mbps) stays near the bottom even when fracital is at 300 Mbps.
+	const multi = ls.emptyWindow(2000, 3, 6000, ['fracital', 'stomp']);
+	multi.values.fracital = [3e8, 3e8, 3e8];
+	multi.values.stomp = [1e5, 4e6, 1e5];
+	const gm = ls.stackGeometry(multi, ['fracital', 'stomp'], 300, 200, {
 		minMax: peak,
 	});
-	assert.ok(gs.bands[0].line.length > 0);
-	assert.equal(gs.bands[1].line, '');
+	assert.ok(gm.bands[0].line.length > 0);
+	// stomp at 4 Mbps on a 300-400 Mbps axis is < 3 px tall (y >= 197), never at fracital's height.
+	assert.match(
+		gm.bands[1].area,
+		/^M0 199\.\dL150 19[78]\.\dL300 199\.\dL300 200L150 200L0 200Z$/,
+	);
 });

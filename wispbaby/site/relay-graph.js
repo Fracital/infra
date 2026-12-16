@@ -216,33 +216,35 @@ export function timeTicks(view, w, fmt) {
 
 // ---------- stacked area geometry ----------
 
-/** Peak total bps across an array of windows (plus an optional reference peak, e.g. peak24h). */
+/** Peak individual series value (bps) across an array of windows (plus an optional reference peak). */
 export function sharedPeak(windows, extra = 0) {
 	let peak = Number(extra) > 0 ? Number(extra) : 0;
 	for (const w of windows || []) {
-		if (!w) continue;
-		for (let i = 0; i < w.points; i++) {
-			const t = totalAt(w, i);
-			if (t !== null && t > peak) peak = t;
+		if (!w || !w.values) continue;
+		for (const arr of Object.values(w.values)) {
+			if (!Array.isArray(arr)) continue;
+			for (let i = 0; i < arr.length; i++) {
+				const v = Number(arr[i]);
+				if (Number.isFinite(v) && v > peak) peak = v;
+			}
 		}
 	}
 	return peak;
 }
 
 /**
- * Paths for a stacked area chart of the window, `sites` bottom to top, in a width × height box
- * (y down). Returns { yMax, ticks, dx, y, from, bands: [{ site, area, line }] }: `area` is a
- * closed path between the band's floor and top, `line` its top edge where the band is visually
- * tall enough (at least `minLinePx` px) so sub-pixel slivers do not paint over the band below
- * ("" for a band that is zero or sub-pixel throughout). Drawing starts at `from`, the first slot
- * with data; after it, a slot with no data counts as 0.
+ * Paths for a zero-baseline (default, `stacked: false`) or stacked (`stacked: true`) area chart of
+ * the window, in a width × height box (y down). With `stacked: false`, every series rises strictly
+ * from 0 according to its own Mbps value so low-traffic series (e.g. 0.1 Mbps) never ride on top
+ * of high-traffic series (e.g. 300 Mbps). Returns { yMax, ticks, dx, y, from, bands: [{ site, area,
+ * line, peak }] }. Drawing starts at `from`, the first slot with data; after it, missing slots are 0.
  */
 export function stackGeometry(
 	w,
 	sites,
 	width,
 	height,
-	{ minMax = 1e6, minLinePx = 0.75 } = {},
+	{ minMax = 1e6, minLinePx = 0.75, stacked = false } = {},
 ) {
 	const n = w.points;
 	let peak = 0;
@@ -250,7 +252,14 @@ export function stackGeometry(
 	for (let i = 0; i < n; i++) {
 		const t = totalAt(w, i);
 		if (t !== null && first < 0) first = i;
-		peak = Math.max(peak, t || 0);
+		if (stacked) {
+			peak = Math.max(peak, t || 0);
+		} else {
+			for (const s of sites) {
+				const val = Number(w.values[s]?.[i]) || 0;
+				if (val > peak) peak = val;
+			}
+		}
 	}
 	// Slots before the first sample are left empty rather than drawn as zero.
 	const from = Math.max(0, first);
@@ -266,12 +275,19 @@ export function stackGeometry(
 		const vals = w.values[s] || [];
 		const v = (i) => Number(vals[i]) || 0;
 		const vis = (i) => v(i) > minVal;
-		const top = floor.map((b, i) => b + v(i));
+		let seriesPeak = 0;
+		for (let i = from; i < n; i++) {
+			const val = v(i);
+			if (val > seriesPeak) seriesPeak = val;
+		}
+		const top = stacked
+			? floor.map((b, i) => b + v(i))
+			: new Array(n).fill(0).map((_, i) => v(i));
 		let edge = '';
 		for (let i = from; i < n; i++)
 			edge += `${i > from ? 'L' : 'M'}${f(x(i))} ${f(y(top[i]))}`;
-		// Stroke only where the band has visible height: a zero or sub-pixel band's top sits on the
-		// band below's top, and stroking it there paints this colour over that one.
+		// Stroke only where the band has visible height so zero/sub-pixel slivers do not paint
+		// colored lines over other series or the baseline.
 		let line = '';
 		let pen = false;
 		for (let i = from; i < n; i++) {
@@ -281,9 +297,12 @@ export function stackGeometry(
 			pen = on && (vis(i) || (i < n - 1 && vis(i + 1)));
 		}
 		let back = '';
-		for (let i = n - 1; i >= from; i--) back += `L${f(x(i))} ${f(y(floor[i]))}`;
-		bands.push({ site: s, area: `${edge}${back}Z`, line });
-		for (let i = 0; i < n; i++) floor[i] = top[i];
+		for (let i = n - 1; i >= from; i--)
+			back += `L${f(x(i))} ${f(y(stacked ? floor[i] : 0))}`;
+		bands.push({ site: s, area: `${edge}${back}Z`, line, peak: seriesPeak });
+		if (stacked) {
+			for (let i = 0; i < n; i++) floor[i] = top[i];
+		}
 	}
 	return { yMax: max, ticks, dx, bands, y, from };
 }
