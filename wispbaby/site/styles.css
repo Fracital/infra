@@ -892,7 +892,7 @@ body[data-mode='gcore'] .node-oca {
 .band-line {
 	fill: none;
 	stroke: var(--c);
-	stroke-width: 2;
+	stroke-width: 1.5;
 	stroke-linejoin: round;
 	stroke-linecap: round;
 }
