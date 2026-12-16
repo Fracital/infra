@@ -581,3 +581,18 @@ holywisp_deploy_sites: []
 # Scheduled polling timer is off by default: CI repository_dispatch triggers updates in real time.
 holywisp_vendor_update_timer_enabled: false
 holywisp_vendor_update_calendar: "daily"
+
+# KrunkNative native krunkbox paths on edge (migrated from kru on 2026-12-16).
+edge_krunkbox_bin_dir: /opt/krunkbox/bin
+edge_krunkbox_proxy_key: /opt/krunkbox/proxy_key.pem
+
+# Kewl Cloudflare tunnel UUID on edge (migrated from CT 221 on 2026-12-16).
+edge_kewl_tunnel_id: "480fac42-c066-4244-b3ff-5b001baae6da"
+
+# Phone/residential reverse SSH tunnel users on edge (migrated from kru on 2026-12-16).
+edge_resi_ssh_users:
+  - resi
+  - phone
+edge_resi_ssh_keys:
+  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGCQSbJY2A2OOKeN7NQ/t6u0T3K0DdkSR3V0x8uozT6N divide.phone"
+  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO8OMIfcQ9fFDIqRxc1lWEnrHO7mk/Zty/8cqIHs6Z4E phoo"

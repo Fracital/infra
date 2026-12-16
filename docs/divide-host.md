@@ -49,7 +49,7 @@ authorization, like any other live host (AGENTS.md "Servers").
 | 172.16.5.3   | amph (CT 213)         | abulxt origin (`[origin]`), was VM 113                                                                                               |
 | 172.16.5.10  | edge (CT 201)         | the only abulxt edge (`[wisp_edge]`, `host_vars/edge.yml`), plus KrunkNative game servers (merged from CT 203 on 2026-12-15)         |
 | 172.16.5.11  | wg                    | WireGuard, udp 51820                                                                                                                 |
-| 172.16.5.47  | kru                   | KrunkNative central node (krunk.io origin)                                                                                           |
+| 172.16.5.47  | kru (CT 120)          | stopped 2026-12-16; KrunkNative krunkbox, kn-brain, static sites, and resi/phone SSH moved onto edge (CT 201, 172.16.5.10)           |
 | 172.16.5.48  | blockshooter (CT 202) | blockshooter relay (`[bs_ct_divide]`)                                                                                                |
 | 172.16.5.62  | terp (CT 216)         | Fracital origin, was VM 116 (moved from meal 2026-11-16)                                                                             |
 | 172.16.5.64  | chat                  | estro.help backend (`host_vars/amph.yml` `estro_upstream`)                                                                           |
@@ -60,7 +60,7 @@ authorization, like any other live host (AGENTS.md "Servers").
 | 172.16.5.208 | ci (CT 208)           | all GitHub Actions runners: PR CI, builds and deploys (`docs/divide-ci-runner.md`)                                                   |
 | 172.16.5.217 | devbox (CT 218)       | development container; XRDP :3389 from vmbr1 only, no port forward; tcp 8317, 8318 to chat's cli-proxy-api                           |
 | 172.16.5.65  | db (CT 219)           | production Postgres and Redis (`terp.db`: Postgres :5432, shared edge/linkroute Redis :6380)                                         |
-| 172.16.5.221 | kewl (CT 221)         | kewl dev server (`k.eli.gift`: nginx :80, api :3001, staff :3101, realtime :2567, voice :2568, postgres, redis)                      |
+| 172.16.5.221 | kewl (CT 221)         | stopped 2026-12-16; kewl (`k.eli.gift`) moved onto edge holyWisp (`libhw_kewl.so` + `libhw_v8.so`) and PG/Redis moved to terp.db     |
 | 172.16.5.222 | snootbox (CT 222)     | second devbox container (XFCE, XRDP :3389 from vmbr1 only)                                                                           |
 | 172.16.5.223 | splash (CT 223)       | SPLASH hosting container (4 vCPU, 4 GiB RAM, 20 GiB disk; edge proxies tcp 80, 443, 3000, 4780, 8080; rhw via wg0 .8.37), 2026-12-14 |
 | (tap101i0)   | mull (VM 101)         | may only talk to chat and amph (bridge firewall below)                                                                               |

@@ -1,0 +1,12 @@
+[Unit]
+Description=kewl cloudflared tunnel (k.eli.gift)
+After=network-online.target abulxt-edge-wisp.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/bin/cloudflared tunnel --no-autoupdate --config /etc/cloudflared/kewl.yml run
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

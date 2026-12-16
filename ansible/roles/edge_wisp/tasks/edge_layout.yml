@@ -158,6 +158,95 @@
   no_log: true
   notify: restart edge wisp
 
+- name: Install runtime shared libraries for edge native modules (kewl, krunknative, kn-brain)
+  ansible.builtin.apt:
+    name:
+      - libpq5
+      - libhiredis1.1.0
+      - libmariadb3
+    state: present
+
+- name: Render /etc/holywisp/krunknative.env (krunkbox paths for libhw_krunknative.so)
+  ansible.builtin.template:
+    src: etc-holywisp/krunknative.env.j2
+    dest: "{{ holywisp_conf_dir }}/krunknative.env"
+    owner: root
+    group: "{{ edge_wisp_user }}"
+    mode: "0640"
+  notify: restart edge wisp
+
+- name: Ensure residential/phone reverse SSH tunnel users exist on edge
+  ansible.builtin.user:
+    name: "{{ item }}"
+    shell: /bin/bash
+    create_home: true
+    state: present
+  loop: "{{ edge_resi_ssh_users }}"
+
+- name: Create .ssh directories for residential/phone tunnel users
+  ansible.builtin.file:
+    path: "/home/{{ item }}/.ssh"
+    state: directory
+    owner: "{{ item }}"
+    group: "{{ item }}"
+    mode: "0700"
+  loop: "{{ edge_resi_ssh_users }}"
+
+- name: Install authorized_keys for residential/phone tunnel users
+  ansible.builtin.copy:
+    dest: "/home/{{ item }}/.ssh/authorized_keys"
+    content: "{{ edge_resi_ssh_keys | join('\n') }}\n"
+    owner: "{{ item }}"
+    group: "{{ item }}"
+    mode: "0600"
+  loop: "{{ edge_resi_ssh_users }}"
+
+- name: Allow TCP forwarding and GatewayPorts for residential/phone tunnel users
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/90-resi-tunnel.conf
+    content: |
+      Match User {{ edge_resi_ssh_users | join(',') }}
+          AllowTcpForwarding yes
+          GatewayPorts clientspecified
+      Match all
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "/usr/sbin/sshd -t -f %s"
+
+- name: Check whether kewl cloudflared tunnel credentials exist on edge
+  ansible.builtin.stat:
+    path: "/etc/cloudflared/{{ edge_kewl_tunnel_id }}.json"
+  register: edge_kewl_tunnel_cred
+
+- name: Render /etc/cloudflared/kewl.yml and kewl-tunnel.service when credentials exist
+  when: edge_kewl_tunnel_cred.stat.exists
+  block:
+    - name: Render /etc/cloudflared/kewl.yml
+      ansible.builtin.template:
+        src: kewl-tunnel.yml.j2
+        dest: /etc/cloudflared/kewl.yml
+        owner: root
+        group: root
+        mode: "0644"
+      register: edge_kewl_tunnel_cfg
+
+    - name: Render /etc/systemd/system/kewl-tunnel.service
+      ansible.builtin.template:
+        src: kewl-tunnel.service.j2
+        dest: /etc/systemd/system/kewl-tunnel.service
+        owner: root
+        group: root
+        mode: "0644"
+      register: edge_kewl_tunnel_unit
+
+    - name: Ensure kewl-tunnel.service is enabled and running
+      ansible.builtin.systemd:
+        name: kewl-tunnel.service
+        enabled: true
+        state: "{{ 'restarted' if (edge_kewl_tunnel_cfg.changed or edge_kewl_tunnel_unit.changed) else 'started' }}"
+        daemon_reload: "{{ edge_kewl_tunnel_unit.changed | bool }}"
+
 # Pre-deploy gate: validate the candidate sites-enabled/ set with `holywisp -t`
 # and `holywisp -T` in a staging directory before swapping live symlinks.
 - name: Stage candidate holyWisp config tree for pre-swap validation
