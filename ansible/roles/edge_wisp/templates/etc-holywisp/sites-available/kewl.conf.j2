@@ -1,0 +1,28 @@
+# Kewl (k.eli.gift) served natively by holyWisp.
+# Runs in-process KrunkNative lobbies, C11 /realtime/kn + /voice/* via libhw_kewl.so,
+# V8 isolates (/api/*, /fairness/*, /api/wallet/*) via libhw_v8.so, and static SPA from /var/www/kewl.
+server {
+    listen 443;
+    server_name k.eli.gift;
+
+    js_runtime /usr/lib/holywisp/apps/libhw_v8.so;
+
+    use krunknative;
+    use kewl lobby-main;
+
+    site /var/www/kewl {
+        preset vite-spa;
+    }
+
+    location = /index.html {
+        add_header Cache-Control "no-cache" always;
+    }
+
+    location = /version.json {
+        add_header Cache-Control "no-cache" always;
+    }
+
+    location ^~ /assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+    }
+}

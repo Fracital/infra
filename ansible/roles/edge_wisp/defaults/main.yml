@@ -564,6 +564,7 @@ holywisp_edge_sites:
   - snootyrecords.conf
   - stomp.conf
   - vibeos.conf
+  - kewl.conf
   - edge-services.conf
 holywisp_enabled_sites: "{{ holywisp_edge_sites }}"
 holywisp_http_port: 80

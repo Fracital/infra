@@ -1,51 +1,52 @@
-# KrunkNative 7-vhost edge configuration (zero legacy net-bridge routes).
+# KrunkNative + krunkbox + krunker.zip edge configuration (all local on edge, zero kru dependency).
 # Modern defaults (TLS 1.3, HTTP/2, HTTP/3/QUIC, SO_REUSEPORT, Safari 206 Range + strict
 # Accept-Encoding, LightningCSS, and .zst/.br/.gz precompression) are active by default on 443.
-# KN_EDGE_NAME and KN_EDGE_TOKEN are injected at runtime via systemd EnvironmentFile.
-
-upstream kn_pages_origin {
-    server {{ krunkio_origin_ip | default('127.0.0.1') }}:80;
-    keepalive 32;
-}
+# KN_KRUNKBOX_* env vars are injected at runtime via /etc/holywisp/krunknative.env.
 
 upstream kn_coordinator {
-    server {{ krunkio_origin_ip | default('127.0.0.1') }}:{{ krunkio_origin_port | default(443) }};
+    server 127.0.0.1:8083;
     keepalive 32;
 }
 
 upstream kn_matchmaker {
-    server {{ krunkio_origin_ip | default('127.0.0.1') }}:{{ krunkio_origin_port | default(443) }};
+    server 127.0.0.1:8082;
     keepalive 32;
 }
 
-upstream kn_assets_origin {
-    server {{ krunkio_origin_ip | default('127.0.0.1') }}:{{ krunkio_origin_port | default(443) }};
-    keepalive 32;
-}
-
-upstream kn_dl_origin {
-    server {{ krunkio_origin_ip | default('127.0.0.1') }}:{{ krunkio_origin_port | default(443) }};
-    keepalive 16;
-}
-
-# 1. krunk.io (+ www.krunk.io): WASM/WebGL2 web build with COOP + credentialless COEP for
-# SharedArrayBuffer without blocking cross-origin asset mirrors (assets1.krunk.io).
+# 1. krunk.io (+ www.krunk.io): WASM/WebGL2 web build served locally from /opt/krunknative-pages/current
+# with COOP + credentialless COEP for SharedArrayBuffer without blocking cross-origin asset mirrors.
 server {
     listen 443;
     server_name krunk.io www.krunk.io;
     add_header Cross-Origin-Opener-Policy "same-origin" always;
     add_header Cross-Origin-Embedder-Policy "credentialless" always;
 
+    site /opt/krunknative-pages/current {
+        preset static;
+    }
+
+    use krunknative /opt/krunkbox/bin;
+
+    location = /kn-config.json {
+        add_header Cache-Control "no-store" always;
+        try_files $uri =404;
+    }
+
+    location = /sw.js {
+        add_header Cache-Control "no-cache" always;
+        try_files $uri =404;
+    }
+
+    location ^~ /assets/ {
+        return 302 https://assets.krunk.io$request_uri;
+    }
+
     location / {
-        proxy_pass http://kn_pages_origin;
-        proxy_http_version 1.1;
-        proxy_buffering off;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
+        try_files $uri $uri/ =404;
     }
 }
 
-# 2. coordinator.krunk.io (+ coordinator.krunker.party): kn_brain coordinator.
+# 2. coordinator.krunk.io (+ coordinator.krunker.party): local kn-brain-coord on 127.0.0.1:8083.
 # COOP/COEP intentionally omitted so /discord/callback OAuth popups work cleanly.
 server {
     listen 443;
@@ -53,23 +54,22 @@ server {
     cors https://krunk.io;
 
     location / {
-        proxy_pass https://kn_coordinator;
+        proxy_pass http://kn_coordinator;
         proxy_http_version 1.1;
         proxy_buffering off;
-        proxy_ssl_server_name on;
-        proxy_ssl_name {{ krunkio_origin_sni | default('kn-origin.krunk.io') }};
+        client_max_body_size 16m;
         proxy_read_timeout 1d;
         proxy_send_timeout 1d;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-KN-Edge "${KN_EDGE_NAME}";
-        proxy_set_header X-KN-Edge-Token "${KN_EDGE_TOKEN}";
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
     }
 }
 
-# 3. matchmaker.krunk.io (+ matchmaker.krunker.party): kn_brain finder.
+# 3. matchmaker.krunk.io (+ matchmaker.krunker.party): local kn-brain-finder on 127.0.0.1:8082.
 server {
     listen 443;
     server_name matchmaker.krunk.io matchmaker.krunker.party;
@@ -78,17 +78,16 @@ server {
     add_header Access-Control-Allow-Credentials "true" always;
 
     location / {
-        proxy_pass https://kn_matchmaker;
+        proxy_pass http://kn_matchmaker;
         proxy_http_version 1.1;
         proxy_buffering off;
-        proxy_ssl_server_name on;
-        proxy_ssl_name {{ krunkio_origin_sni | default('kn-origin.krunk.io') }};
+        client_max_body_size 16m;
         proxy_read_timeout 1d;
         proxy_send_timeout 1d;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-KN-Edge "${KN_EDGE_NAME}";
-        proxy_set_header X-KN-Edge-Token "${KN_EDGE_TOKEN}";
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
     }
@@ -114,22 +113,33 @@ server {
 # not by edge. Leaving a server_name block here causes holyWisp's Tier 1 Wisp short-circuit
 # to dial 127.0.0.1:443 (where edge has no assets.krunk.io cert) instead of Cloudflare Pages.
 
-# 6. dl.krunk.io: Desktop client updater + downloads (no COEP, Range 206 + CORS on).
+# 6. dl.krunk.io: Desktop client updater + downloads served locally (no COEP, Range 206 + CORS on).
 server {
     listen 443;
     server_name dl.krunk.io;
     cors on;
 
+    site /opt/krunknative-web/current {
+        preset static;
+    }
+
+    location ^~ /assets/ {
+        alias /opt/krunknative-web/assets/;
+        add_header Access-Control-Allow-Origin "*" always;
+        add_header Access-Control-Expose-Headers "Content-Length, Content-Range, Accept-Ranges, ETag" always;
+    }
+
+    location ^~ /updates/ {
+        alias /opt/krunknative-updates/public/;
+        add_header Access-Control-Allow-Origin "*" always;
+    }
+
+    location = /healthz {
+        return 200 "ok\n";
+    }
+
     location / {
-        proxy_pass https://kn_dl_origin;
-        proxy_http_version 1.1;
-        proxy_buffering off;
-        proxy_ssl_server_name on;
-        proxy_ssl_name {{ krunkio_origin_sni | default('kn-origin.krunk.io') }};
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-KN-Edge "${KN_EDGE_NAME}";
-        proxy_set_header X-KN-Edge-Token "${KN_EDGE_TOKEN}";
+        try_files $uri $uri/ =404;
     }
 }
 
@@ -138,4 +148,37 @@ server {
     listen 443;
     server_name krunker.party;
     return 301 https://krunk.io$request_uri;
+}
+
+# 8. kru.eli.gift: krunkbox native C module (/game.deob.js, /game.js, /loader/*, /sketch.user.js).
+# Listens on 80 (for cloudflared divide-edge tunnel once switched to 127.0.0.1:80) and 443.
+server {
+    listen 80;
+    listen 443;
+    server_name kru.eli.gift;
+
+    use krunknative /opt/krunkbox/bin;
+}
+
+# 9. krunker.zip: krunkbox /beta/* via native module, /glorp/ static archive, /.well-known/ verify.
+server {
+    listen 443;
+    server_name krunker.zip;
+    cors on;
+
+    use krunknative /opt/krunkbox/bin;
+
+    location ^~ /glorp/ {
+        alias /srv/static/glorp/;
+        autoindex on;
+        add_header Access-Control-Allow-Origin "*" always;
+    }
+
+    location ^~ /.well-known/ {
+        alias /srv/static/krunker-owner-verify/.well-known/;
+    }
+
+    location / {
+        return 307 https://krunker.io/;
+    }
 }

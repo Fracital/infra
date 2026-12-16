@@ -28,6 +28,8 @@ EnvironmentFile=-{{ holywisp_env_file }}
 EnvironmentFile=-{{ holywisp_conf_dir }}/fg.env
 EnvironmentFile=-{{ holywisp_conf_dir }}/website2.env
 EnvironmentFile=-{{ holywisp_conf_dir }}/fracital.env
+EnvironmentFile=-{{ holywisp_conf_dir }}/krunknative.env
+EnvironmentFile=-{{ holywisp_conf_dir }}/kewl.env
 RuntimeDirectory=holywisp
 RuntimeDirectoryMode=0755
 {% endif %}
@@ -87,7 +89,8 @@ ProtectProc=invisible
 ProcSubset=pid
 RestrictNamespaces=yes
 LockPersonality=yes
-MemoryDenyWriteExecute=yes
+# V8 JIT in libhw_v8.so (kewl) needs writable+executable pages when holywisp_edge_layout is enabled.
+MemoryDenyWriteExecute={{ 'no' if holywisp_edge_layout | bool else 'yes' }}
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 RemoveIPC=yes
