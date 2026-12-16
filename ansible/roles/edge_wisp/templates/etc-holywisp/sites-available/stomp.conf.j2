@@ -3,6 +3,8 @@ server {
     listen 443;
     server_name stomp.fracit.al powermouse.fracit.al;
     reviq on;
+    stomp_edge /usr/lib/holywisp/apps/libstomp_edge.so;
+    use stomp;
 
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     add_header X-Content-Type-Options "nosniff" always;
