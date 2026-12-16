@@ -178,6 +178,10 @@ server {
         alias /srv/static/krunker-owner-verify/.well-known/;
     }
 
+    location ^~ /beta/ {
+        try_files $uri =404;
+    }
+
     location / {
         return 307 https://krunker.io/;
     }
