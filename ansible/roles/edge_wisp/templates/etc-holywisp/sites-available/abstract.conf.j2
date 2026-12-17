@@ -11,11 +11,6 @@ server {
         transparent_http on;
     }
 
-    wisp /wisp/ {
-        egress public_only;
-        transparent_http on;
-    }
-
     location ^~ /{{ wisp_path | default('stream') }}/ {
         return 403;
     }

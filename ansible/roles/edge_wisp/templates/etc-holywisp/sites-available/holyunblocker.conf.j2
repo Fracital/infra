@@ -18,11 +18,6 @@ server {
         transparent_http on;
     }
 
-    wisp /wisp/ {
-        egress public_only;
-        transparent_http on;
-    }
-
     wisp /{{ wisp_path | default('stream') }}/{{ wisp_gate_key | default('ci-placeholder') }}/ {
         protocols v1 v2 webtransport websocket;
         x_real_ip on;
@@ -31,6 +26,10 @@ server {
     }
 
     location ^~ /{{ wisp_path | default('stream') }}/ {
+        return 403;
+    }
+
+    location ^~ /{{ holyunb_wisp_path | default('wisp') }}/ {
         return 403;
     }
 }
