@@ -1,0 +1,30 @@
+---
+# Enable IP forwarding for the VPN subnets and render the nftables forward/masquerade
+# rules. The edge forwards nothing today (ip_forward=0); this is the posture change
+# documented in docs/edge-wireguard-consolidation.md "The tradeoff".
+#
+# The nftables rules are written as an nftables.d drop-in that the edge_firewall role
+# loads on its next apply. They are NOT applied by this task: edge_firewall's
+# tar-and-arm rollback flow handles that.
+
+- name: Enable IPv4 forwarding
+  ansible.posix.sysctl:
+    name: net.ipv4.ip_forward
+    value: "1"
+    sysctl_file: /etc/sysctl.d/90-edge-wireguard.conf
+    reload: true
+  register: edge_wg_sysctl
+
+- name: Render the VPN forward/masquerade nftables drop-in
+  ansible.builtin.template:
+    src: wireguard-fwd.nft.j2
+    dest: /etc/nftables.d/70-wireguard.nft
+    owner: root
+    group: root
+    mode: "0644"
+  register: edge_wg_fwd_nft
+
+- name: Detect forwarding changes
+  ansible.builtin.set_fact:
+    edge_fwd_changed: >-
+      {{ edge_wg_sysctl.changed | default(false) or edge_wg_fwd_nft.changed | default(false) }}

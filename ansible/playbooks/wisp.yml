@@ -66,6 +66,12 @@
         tags: ["warp"],
         when: edge_warp_enabled | default(false) | bool,
       }
+    # Edge WireGuard consolidation (docs/edge-wireguard-consolidation.md).
+    - {
+        role: edge_wireguard,
+        tags: ["wireguard"],
+        when: edge_wireguard_enabled | default(false) | bool,
+      }
     # Unified C11 holyWisp edge server (replaces OpenResty, edge_relay, lua-resty-auto-ssl,
     # link_routes.lua, abulxt-wisp-wt-certs.timer, and Go net-bridge/wt + net-bridge/rtc).
     - { role: edge_wisp, tags: ["wisp"] }

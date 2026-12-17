@@ -1,0 +1,25 @@
+# Managed by Ansible (roles/edge_wireguard). Operator VPN server.
+# Reuses the keypair from wg (CT 200) so the operator's client config does not change.
+# RouteTable=off: routes are in the .network file, scoped to operator traffic by ip rules.
+[NetDev]
+Name={{ edge_wgop_interface }}
+Kind=wireguard
+Description=Operator VPN server (edge_wireguard)
+
+[WireGuard]
+PrivateKeyFile=/etc/systemd/network/60-{{ edge_wgop_interface }}.key
+ListenPort={{ edge_wgop_listen_port | int }}
+RouteTable=off
+
+{% for peer in edge_wgop_peers %}
+[WireGuardPeer]
+PublicKey={{ peer.public_key }}
+AllowedIPs={{ peer.allowed_ips | join(', ') }}
+{% if peer.preshared_key is defined and peer.preshared_key | length > 0 %}
+PresharedKey={{ peer.preshared_key }}
+{% endif %}
+{% if peer.persistent_keepalive is defined %}
+PersistentKeepalive={{ peer.persistent_keepalive | int }}
+{% endif %}
+
+{% endfor %}

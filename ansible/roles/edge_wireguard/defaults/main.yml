@@ -1,0 +1,113 @@
+---
+# Edge WireGuard consolidation (docs/edge-wireguard-consolidation.md): the operator VPN
+# server, the Mullvad client tunnel, and the Mullvad-exit server, all on the edge.
+# Off per host. Turn it on in host_vars once the operator has approved the cutover, then
+# run the wireguard tag:
+#   ansible-playbook playbooks/edges.yml --limit edge --tags wireguard
+
+edge_wireguard_enabled: false
+
+# ---- operator VPN (wgop)
+#
+# The operator's WireGuard server. Reuses the keypair from wg (CT 200) so the operator's
+# client config does not change: same server public key, same public endpoint
+# (91.199.82.174:51820, divide's DNAT to the edge after Phase 3).
+
+# Interface name on the edge. Must not collide with warp0..3 or mull0.
+edge_wgop_interface: wgop
+
+# Listen port inside the CT. divide DNATs public udp 51820 here (after the cutover;
+# Phase 1 uses a side port).
+edge_wgop_listen_port: 51820
+
+# The operator client subnet and the server address within it.
+edge_wgop_address: "172.16.8.1/24"
+edge_wgop_subnet: "172.16.8.0/24"
+
+# ip-rule table for operator client traffic. Outside the WARP block (0x7700/0xff00).
+edge_wgop_table: 100
+
+# Mullvad prefixes the operator's split tunnel reaches via mull0.
+edge_wgop_mullvad_prefixes:
+  - "10.64.0.0/16"
+  - "100.64.0.0/16"
+  - "10.124.0.0/16"
+  - "100.124.0.0/16"
+
+# Secret: wg's existing server private key. In the gitignored secrets file; never logged.
+# edge_wgop_private_key: set in secrets
+
+# The operator's peer list. Each entry: { public_key, allowed_ips, preshared_key (optional),
+# persistent_keepalive (optional, seconds) }. In the gitignored secrets file.
+# edge_wgop_peers: []
+
+# ---- Mullvad client tunnel (mull0)
+#
+# The outbound WireGuard tunnel to Mullvad (replaces wg0-mullvad on mull, VM 101).
+# Operator VPN clients and mullvad-exit clients leave through this.
+
+edge_mull_interface: mull0
+
+# Mullvad's endpoint: ip:port of the relay the account uses.
+# edge_mull_endpoint: set in secrets or host_vars
+
+# MTU for the Mullvad tunnel (Mullvad recommends 1280 for double-encap safety).
+edge_mull_mtu: 1280
+
+# Mullvad-assigned addresses (from the Mullvad account). Set in secrets or host_vars.
+# edge_mull_address_v4: e.g. "10.64.x.y/32"
+# edge_mull_address_v6: e.g. "fc00:bbbb:...::.../128"
+
+# Secret: Mullvad account private key.
+# edge_mull_private_key: set in secrets
+
+# Mullvad's server public key (not secret, but host-specific).
+# edge_mull_peer_key: set in host_vars or secrets
+
+# Mullvad AllowedIPs (what goes into the tunnel). Default: everything.
+edge_mull_allowed_ips:
+  - "0.0.0.0/0"
+  - "::/0"
+
+# ip-rule table and fwmark for Mullvad traffic. Outside WARP's 0x7700/0xff00.
+edge_mull_table: 200
+edge_mull_mark: 32769 # 0x8001
+
+# PersistentKeepalive for the Mullvad tunnel.
+edge_mull_keepalive: 25
+
+# ---- Mullvad-exit server (wgexit)
+#
+# A WireGuard server whose clients exit through the Mullvad tunnel (mull0). Replaces
+# mull's inbound server. Reuses mull's server keypair for a transparent crossover.
+
+edge_wgexit_interface: wgexit
+
+# Listen port inside the CT. divide DNATs public udp 41820 to this port (Phase 3).
+# mull used 51820 internally (divide's DNAT mapped 41820 -> 172.16.5.6:51820). The
+# edge already has 51820 (wgop), so this uses a different internal port.
+edge_wgexit_listen_port: 51821
+
+# Exit-client subnet and server address.
+edge_wgexit_address: "172.16.9.1/24"
+edge_wgexit_subnet: "172.16.9.0/24"
+
+# Secret: mull's existing exit-server private key.
+# edge_wgexit_private_key: set in secrets
+
+# The exit clients' peer list (same format as edge_wgop_peers).
+# edge_wgexit_peers: []
+
+# ---- dead-man switch
+#
+# The same pattern as edge_warp's dead-man (README.md "Cloudflare WARP"): a transient
+# timer that tears the VPN interfaces down unless the play confirms from outside.
+edge_wireguard_deadman_seconds: 180
+
+# ---- forwarding
+#
+# The edge forwards nothing today (ip_forward=0). This role enables forwarding for the
+# VPN subnets only: ip rules keep the forwarded packets in their own tables, and nftables
+# forward rules are limited to the VPN subnets. The masquerade is source-restricted.
+# This is a real posture change (docs/edge-wireguard-consolidation.md "The tradeoff").
+edge_wireguard_enable_forwarding: true

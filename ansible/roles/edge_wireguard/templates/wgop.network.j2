@@ -1,0 +1,48 @@
+# Managed by Ansible (roles/edge_wireguard). Operator VPN server network.
+# Operator clients ({{ edge_wgop_subnet }}) use two routing tables:
+#   1. Mullvad prefixes -> table {{ edge_mull_table }} (via {{ edge_mull_interface }})
+#   2. Everything else  -> table {{ edge_wgop_table }} (LAN via eth0, default unreachable)
+# The ip rules are priority-ordered so Mullvad prefixes are checked first.
+# Masquerade is in the nftables drop-in (70-wireguard.nft).
+[Match]
+Name={{ edge_wgop_interface }}
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+Address={{ edge_wgop_address }}
+DHCP=no
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+# Operator traffic to Mullvad prefixes goes via the Mullvad tunnel.
+# These rules have higher priority (lower number) than the catch-all below.
+{% for prefix in edge_wgop_mullvad_prefixes %}
+[RoutingPolicyRule]
+Family=both
+From={{ edge_wgop_subnet }}
+To={{ prefix }}
+Table={{ edge_mull_table | int }}
+Priority={{ edge_wgop_table | int - 1 }}
+{% endfor %}
+
+# All other operator traffic goes to table {{ edge_wgop_table }}.
+[RoutingPolicyRule]
+Family=both
+From={{ edge_wgop_subnet }}
+Table={{ edge_wgop_table | int }}
+Priority={{ edge_wgop_table | int }}
+
+# In table {{ edge_wgop_table }}: the LAN via eth0 (the edge's default interface).
+[Route]
+Destination=172.16.5.0/24
+Gateway=172.16.5.1
+Table={{ edge_wgop_table | int }}
+
+# In table {{ edge_wgop_table }}: default unreachable (operator VPN is a split tunnel,
+# not a full tunnel; only the LAN and Mullvad prefixes are reachable).
+[Route]
+Destination=0.0.0.0/0
+Table={{ edge_wgop_table | int }}
+Type=unreachable

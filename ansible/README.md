@@ -22,6 +22,7 @@ nothing here deploys the app itself (that stays in CI/CD per repo policy).
 | DNS             | `gcore_dns`                                                          | localhost                                   | Round-robin A/AAAA RRsets for the two byod names, `byod.abstracteducation.loan` and `byod.fracit.al` (`byod_names`), each on its half of the edge IPs; per-site records for abulxt. See [Two byod names](#two-byod-names)                                                             |
 | Edge DNS        | `edge_dns`                                                           | `wisp_edge`                                 | PowerDNS on every wisp box: authoritative for every `byod_names` zone, the apex answering with the healthy addresses of the box nearest the client. See [Edge DNS](#edge-dns)                                                                                                         |
 | DNS classifier  | `gateway_dns`                                                        | localhost                                   | Locks the Cloudflare Gateway DoH classifier locations to the edge fleet's source networks                                                                                                                                                                                             |
+| Edge WireGuard  | `edge_wireguard`                                                     | `edge` (where `edge_wireguard_enabled`)     | Operator VPN (wgop), Mullvad client (mull0) and Mullvad-exit (wgexit) on the edge; replaces wg (CT 200) and mull (VM 101). See [Edge WireGuard consolidation](#edge-wireguard-consolidation-rolesedge_wireguard)                                                                      |
 | Edge Wisp       | `edge_wisp`                                                          | all `edge`                                  | Edge-local holyWisp + classifying SOCKS5 router for TCP streams (adult → refuse, shady → amph Mullvad hop, clean → direct); UDP streams leave the edge directly (`proxy-udp = direct`), refused for a shady name (the router's name gate, `edge_router_dns_port`)                     |
 | Origin Wisp     | `edge_wisp` (tag `wisp`, vars in `host_vars/amph.yml`)               | `amph`                                      | Same holyWisp build as `abulxt-edge-wisp.service` on `127.0.0.1:6001`, TCP egress straight into `mullvad-pool` (`:1080`), UDP direct (`proxy-udp = direct`), no router; retires the old npm wrapper `abulxt-wisp.service`                                                             |
 | Shady relay     | `abulxt_origin`                                                      | `amph`                                      | Authenticated SOCKS5 on `:1082` chaining into `mullvad-pool`; firewall opened to edge /24s                                                                                                                                                                                            |
@@ -170,23 +171,30 @@ secret files are gitignored and stay **ansible-vault** encrypted on your machine
 the same files in plain text, in the runner only, from GitHub Actions secrets
 (`scripts/write-ci-vars.py`, [CI](../README.md#ci)).
 
-| File (gitignored)                               | Variable                           | GitHub secret                   | What it is                                                                                                                                                           |
-| ----------------------------------------------- | ---------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `inventory/group_vars/all/secrets.yml`          | `byod_token`                       | `BYOD_TOKEN`                    | Shared `X-BYOD-Token` the edges send to amph's origin-internal listener.                                                                                             |
-|                                                 | `auto_ssl_redis_password`          | `AUTO_SSL_REDIS_PASSWORD`       | `requirepass` for amph's auto-ssl Redis (only with `shared_redis_on_terp_db: false`), and the seed of `wispstats_client_salt`.                                       |
-|                                                 | `shared_redis_password`            | `SHARED_REDIS_PASSWORD`         | `requirepass` for the edges' shared Redis on terp.db (certificates, link routing's `linkroute:v1`); the same value in abulxt's writer config.                        |
-|                                                 | `gcore_api_token`                  | `GCORE_API_TOKEN`               | Gcore API token for `dns.yml` (the Gcore rollback zones).                                                                                                            |
-|                                                 | `cloudflare_zt_api_token`          | `CLOUDFLARE_ZT_API_TOKEN`       | Cloudflare Account API token `abulxt-gateway-ansible` (Account, Zero Trust, Edit, one account). `gateway_dns` PUTs the DoH source-IP allowlist with it.              |
-|                                                 | `shady_relay_password`             | `SHADY_RELAY_PASSWORD`          | RFC 1929 password the edge routers present to amph's `shady-relay` on `:1082` (`/etc/abulxt/edge-router.json` on edges, `/etc/abulxt/shady-relay.json` on amph).     |
-|                                                 | `wisp_gate_key`                    | `WISP_GATE_KEY`                 | The keyed `/wisp/<key>/` path segment; same value as `gateKeys.wisp` in amph's abulxt `config.js`.                                                                   |
-|                                                 | `vault_holywisp_client_key_master` | `HOLYWISP_CLIENT_KEY_MASTER`    | Master key the per-client holyWisp keys derive from (`roles/edge_wisp`).                                                                                             |
-|                                                 | `edge_cloudflared_tunnel_token`    | `EDGE_CLOUDFLARED_TUNNEL_TOKEN` | Token of the Cloudflare Tunnel `divide-edge` (`roles/edge_cloudflared`, `/etc/cloudflared/divide-edge.env` on the edge). Cloudflare can rotate it; then update both. |
-| `inventory/group_vars/all/krunkio_secrets.yml`  | `krunkio_origin_token`             | `KRUNKIO_ORIGIN_TOKEN`          | `X-KN-Edge-Token` the edges send to kru; same value as `/etc/krunknative/edge-origin/token` on kru. Rotate both together.                                            |
-| `inventory/group_vars/all/fracital_secrets.yml` | `fracital_origin_token`            | `FRACITAL_ORIGIN_TOKEN`         | `X-FRX-Edge-Token`, edges to terp.                                                                                                                                   |
-|                                                 | `fracital_wisp_gate_key`           | `FRACITAL_WISP_GATE_KEY`        | Same value as `WISP_GATE_KEY` in terp's `/opt/fracital/repo/.env`. Rotate both together.                                                                             |
-|                                                 | `fracital_origin_tls_key`          | `FRACITAL_ORIGIN_TLS_KEY`       | Key of the pinned `roles/edge_relay/files/fracital-origin.crt`.                                                                                                      |
-| `inventory/group_vars/all/holyunb_secrets.yml`  | `holyunb_wisp_gate_key`            | `HOLYUNB_WISP_GATE_KEY`         | holyunb.locker's keyed relay path.                                                                                                                                   |
-| `inventory/group_vars/all/systemya_secrets.yml` | `systemya_holt_license`            | `SYSTEMYA_HOLT_LICENSE`         | SystemYA's holt license (`X-Holt-License` on systemya.fracit.al `/room/`); its copy is `amph:/root/holt-licenses/systemya.license`.                                  |
+| File (gitignored)                                | Variable                           | GitHub secret                   | What it is                                                                                                                                                           |
+| ------------------------------------------------ | ---------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inventory/group_vars/all/secrets.yml`           | `byod_token`                       | `BYOD_TOKEN`                    | Shared `X-BYOD-Token` the edges send to amph's origin-internal listener.                                                                                             |
+|                                                  | `auto_ssl_redis_password`          | `AUTO_SSL_REDIS_PASSWORD`       | `requirepass` for amph's auto-ssl Redis (only with `shared_redis_on_terp_db: false`), and the seed of `wispstats_client_salt`.                                       |
+|                                                  | `shared_redis_password`            | `SHARED_REDIS_PASSWORD`         | `requirepass` for the edges' shared Redis on terp.db (certificates, link routing's `linkroute:v1`); the same value in abulxt's writer config.                        |
+|                                                  | `gcore_api_token`                  | `GCORE_API_TOKEN`               | Gcore API token for `dns.yml` (the Gcore rollback zones).                                                                                                            |
+|                                                  | `cloudflare_zt_api_token`          | `CLOUDFLARE_ZT_API_TOKEN`       | Cloudflare Account API token `abulxt-gateway-ansible` (Account, Zero Trust, Edit, one account). `gateway_dns` PUTs the DoH source-IP allowlist with it.              |
+|                                                  | `shady_relay_password`             | `SHADY_RELAY_PASSWORD`          | RFC 1929 password the edge routers present to amph's `shady-relay` on `:1082` (`/etc/abulxt/edge-router.json` on edges, `/etc/abulxt/shady-relay.json` on amph).     |
+|                                                  | `wisp_gate_key`                    | `WISP_GATE_KEY`                 | The keyed `/wisp/<key>/` path segment; same value as `gateKeys.wisp` in amph's abulxt `config.js`.                                                                   |
+|                                                  | `vault_holywisp_client_key_master` | `HOLYWISP_CLIENT_KEY_MASTER`    | Master key the per-client holyWisp keys derive from (`roles/edge_wisp`).                                                                                             |
+|                                                  | `edge_cloudflared_tunnel_token`    | `EDGE_CLOUDFLARED_TUNNEL_TOKEN` | Token of the Cloudflare Tunnel `divide-edge` (`roles/edge_cloudflared`, `/etc/cloudflared/divide-edge.env` on the edge). Cloudflare can rotate it; then update both. |
+| `inventory/group_vars/all/krunkio_secrets.yml`   | `krunkio_origin_token`             | `KRUNKIO_ORIGIN_TOKEN`          | `X-KN-Edge-Token` the edges send to kru; same value as `/etc/krunknative/edge-origin/token` on kru. Rotate both together.                                            |
+| `inventory/group_vars/all/fracital_secrets.yml`  | `fracital_origin_token`            | `FRACITAL_ORIGIN_TOKEN`         | `X-FRX-Edge-Token`, edges to terp.                                                                                                                                   |
+|                                                  | `fracital_wisp_gate_key`           | `FRACITAL_WISP_GATE_KEY`        | Same value as `WISP_GATE_KEY` in terp's `/opt/fracital/repo/.env`. Rotate both together.                                                                             |
+|                                                  | `fracital_origin_tls_key`          | `FRACITAL_ORIGIN_TLS_KEY`       | Key of the pinned `roles/edge_relay/files/fracital-origin.crt`.                                                                                                      |
+| `inventory/group_vars/all/holyunb_secrets.yml`   | `holyunb_wisp_gate_key`            | `HOLYUNB_WISP_GATE_KEY`         | holyunb.locker's keyed relay path.                                                                                                                                   |
+| `inventory/group_vars/all/systemya_secrets.yml`  | `systemya_holt_license`            | `SYSTEMYA_HOLT_LICENSE`         | SystemYA's holt license (`X-Holt-License` on systemya.fracit.al `/room/`); its copy is `amph:/root/holt-licenses/systemya.license`.                                  |
+| `inventory/group_vars/all/wireguard_secrets.yml` | `edge_wgop_private_key`            | `EDGE_WGOP_PRIVATE_KEY`         | Operator VPN server private key (from wg CT 200); `roles/edge_wireguard` renders it into `60-wgop.key`.                                                              |
+|                                                  | `edge_mull_private_key`            | `EDGE_MULL_PRIVATE_KEY`         | Mullvad client tunnel private key (from mull VM 101); rendered into `60-mull0.key`.                                                                                  |
+|                                                  | `edge_mull_endpoint`               | `EDGE_MULL_ENDPOINT`            | Mullvad relay ip:port (from mull's `wg0-mullvad` config).                                                                                                            |
+|                                                  | `edge_mull_peer_key`               | `EDGE_MULL_PEER_KEY`            | Mullvad server public key.                                                                                                                                           |
+|                                                  | `edge_mull_address_v4`             | `EDGE_MULL_ADDRESS_V4`          | Mullvad-assigned IPv4 address (from the account).                                                                                                                    |
+|                                                  | `edge_mull_address_v6`             | `EDGE_MULL_ADDRESS_V6`          | Mullvad-assigned IPv6 address (optional).                                                                                                                            |
+|                                                  | `edge_wgexit_private_key`          | `EDGE_WGEXIT_PRIVATE_KEY`       | Mullvad-exit server private key (from mull VM 101); rendered into `60-wgexit.key`.                                                                                   |
 
 `private.example/secrets.yml` shows the shape. Edit a local file with:
 
@@ -1286,6 +1294,43 @@ that one namespace, so:
 Domain approval is still gated by amph's `abulxt-domains` validator
 (`/ask?target=edge`), which only approves names whose DNS already resolves to a
 configured edge IP, so bogus SNIs never burn CA rate limits.
+
+### Edge WireGuard consolidation (`roles/edge_wireguard`)
+
+Folds the operator VPN server (wg, CT 200), the Mullvad client tunnel (mull, VM 101)
+and the Mullvad-exit server into the edge (CT 201), so one box owns every WireGuard
+tunnel and every route. `docs/edge-wireguard-consolidation.md` is the full plan. Off
+per host until the operator approves the cutover (`edge_wireguard_enabled: true` in
+`host_vars/edge.yml`). Then:
+
+```sh
+ansible-playbook playbooks/edges.yml --limit edge --tags wireguard --check --diff
+```
+
+The role renders three systemd-networkd interfaces:
+
+- **`wgop`** (operator VPN server, udp 51820): reuses wg's server keypair so the
+  operator's client config does not change. Operator clients (`172.16.8.0/24`) reach the
+  fleet LAN via eth0 and Mullvad prefixes via `mull0`. ip rules in `60-wgop.network`
+  route operator traffic to table 100 (LAN) or table 200 (Mullvad prefixes).
+- **`mull0`** (Mullvad client tunnel, outbound): replaces `wg0-mullvad` on mull. Mark
+  `0x8001` / table 200, outside WARP's `0x7700/0xff00`. Operator VPN and mullvad-exit
+  traffic that reaches table 200 leaves through this tunnel.
+- **`wgexit`** (Mullvad-exit server, udp 51821): reuses mull's server keypair. Exit
+  clients (`172.16.9.0/24`) are routed into `mull0` by an ip rule in `60-mull0.network`.
+
+Forwarding and masquerade are in an nftables drop-in (`/etc/nftables.d/70-wireguard.nft`)
+loaded by `edge_firewall`. The edge enables `net.ipv4.ip_forward=1` for the first time
+(the posture change documented in the plan).
+
+The dead-man switch (`edge-wireguard-off` in `edge_wireguard_deadman_seconds`) tears every
+VPN interface down unless a fresh SSH connection and an HTTPS probe pass from outside,
+the same pattern as WARP's dead-man.
+
+Secrets (the private keys, Mullvad account, peer lists) are in the gitignored
+`wireguard_secrets.yml` ("Secrets" above). The cutover's divide-side hand changes (the
+DNAT flip, bridge rules, pve-firewall) are documented in `docs/divide-host.md` and
+`docs/edge-wireguard-consolidation.md`.
 
 ### Implementation notes (learned during rollout)
 

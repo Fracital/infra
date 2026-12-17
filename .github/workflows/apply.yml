@@ -223,6 +223,13 @@ jobs:
           FRACITAL_ORIGIN_TLS_KEY: ${{ secrets.FRACITAL_ORIGIN_TLS_KEY }}
           HOLYUNB_WISP_GATE_KEY: ${{ secrets.HOLYUNB_WISP_GATE_KEY }}
           SYSTEMYA_HOLT_LICENSE: ${{ secrets.SYSTEMYA_HOLT_LICENSE }}
+          EDGE_WGOP_PRIVATE_KEY: ${{ secrets.EDGE_WGOP_PRIVATE_KEY }}
+          EDGE_MULL_PRIVATE_KEY: ${{ secrets.EDGE_MULL_PRIVATE_KEY }}
+          EDGE_MULL_ENDPOINT: ${{ secrets.EDGE_MULL_ENDPOINT }}
+          EDGE_MULL_PEER_KEY: ${{ secrets.EDGE_MULL_PEER_KEY }}
+          EDGE_MULL_ADDRESS_V4: ${{ secrets.EDGE_MULL_ADDRESS_V4 }}
+          EDGE_MULL_ADDRESS_V6: ${{ secrets.EDGE_MULL_ADDRESS_V6 }}
+          EDGE_WGEXIT_PRIVATE_KEY: ${{ secrets.EDGE_WGEXIT_PRIVATE_KEY }}
         run: python3 scripts/write-ci-vars.py
 
       - name: SSH

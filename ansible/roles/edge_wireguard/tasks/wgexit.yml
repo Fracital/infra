@@ -1,0 +1,38 @@
+---
+# Mullvad-exit server (wgexit). Clients connect here and exit via the Mullvad
+# tunnel (mull0). Reuses mull's server keypair for a transparent crossover to
+# existing clients.
+
+- name: "{{ edge_wgexit_interface }}: private key (root:systemd-network 0640)"
+  ansible.builtin.copy:
+    content: |
+      {{ edge_wgexit_private_key }}
+    dest: "/etc/systemd/network/60-{{ edge_wgexit_interface }}.key"
+    owner: root
+    group: systemd-network
+    mode: "0640"
+  register: edge_wgexit_key_file
+  no_log: true
+
+- name: "{{ edge_wgexit_interface }}: .netdev"
+  ansible.builtin.template:
+    src: wgexit.netdev.j2
+    dest: "/etc/systemd/network/60-{{ edge_wgexit_interface }}.netdev"
+    owner: root
+    group: root
+    mode: "0644"
+  register: edge_wgexit_netdev
+
+- name: "{{ edge_wgexit_interface }}: .network"
+  ansible.builtin.template:
+    src: wgexit.network.j2
+    dest: "/etc/systemd/network/60-{{ edge_wgexit_interface }}.network"
+    owner: root
+    group: root
+    mode: "0644"
+  register: edge_wgexit_network
+
+- name: "{{ edge_wgexit_interface }}: detect changes"
+  ansible.builtin.set_fact:
+    edge_wgexit_changed: >-
+      {{ edge_wgexit_key_file.changed or edge_wgexit_netdev.changed or edge_wgexit_network.changed }}

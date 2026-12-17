@@ -1,0 +1,26 @@
+# Managed by Ansible (roles/edge_wireguard). Mullvad-exit server.
+# Clients connect here and exit through the Mullvad tunnel ({{ edge_mull_interface }}).
+# Reuses mull's server keypair so existing clients' configs still work.
+# RouteTable=off: routes are in the .network file.
+[NetDev]
+Name={{ edge_wgexit_interface }}
+Kind=wireguard
+Description=Mullvad-exit server (edge_wireguard)
+
+[WireGuard]
+PrivateKeyFile=/etc/systemd/network/60-{{ edge_wgexit_interface }}.key
+ListenPort={{ edge_wgexit_listen_port | int }}
+RouteTable=off
+
+{% for peer in edge_wgexit_peers %}
+[WireGuardPeer]
+PublicKey={{ peer.public_key }}
+AllowedIPs={{ peer.allowed_ips | join(', ') }}
+{% if peer.preshared_key is defined and peer.preshared_key | length > 0 %}
+PresharedKey={{ peer.preshared_key }}
+{% endif %}
+{% if peer.persistent_keepalive is defined %}
+PersistentKeepalive={{ peer.persistent_keepalive | int }}
+{% endif %}
+
+{% endfor %}

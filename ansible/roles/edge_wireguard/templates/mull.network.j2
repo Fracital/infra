@@ -1,0 +1,50 @@
+# Managed by Ansible (roles/edge_wireguard). Mullvad client tunnel network.
+# Mark {{ '0x%x' | format(edge_mull_mark | int) }} -> table {{ edge_mull_table }}
+# -> default via {{ edge_mull_interface }}.
+# Operator VPN clients reach Mullvad prefixes via ip rules in wgop.network;
+# mullvad-exit clients reach everything via ip rules here.
+[Match]
+Name={{ edge_mull_interface }}
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+Address={{ edge_mull_address_v4 }}
+{% if edge_mull_address_v6 is defined and edge_mull_address_v6 | length > 0 %}
+Address={{ edge_mull_address_v6 }}
+{% endif %}
+DHCP=no
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+# Replies arrive from addresses the main table routes via eth0: loose, not strict.
+IPv4ReversePathFilter=loose
+
+# Default route in table {{ edge_mull_table }}: everything goes via Mullvad.
+[Route]
+Destination=0.0.0.0/0
+Table={{ edge_mull_table | int }}
+
+[Route]
+Destination=::/0
+Table={{ edge_mull_table | int }}
+
+# Marked traffic uses this table.
+[RoutingPolicyRule]
+Family=both
+FirewallMark={{ edge_mull_mark | int }}
+Table={{ edge_mull_table | int }}
+Priority={{ edge_mull_table | int }}
+
+# Mullvad-exit clients ({{ edge_wgexit_subnet }}) use Mullvad.
+[RoutingPolicyRule]
+Family=both
+From={{ edge_wgexit_subnet }}
+Table={{ edge_mull_table | int }}
+Priority={{ edge_mull_table | int + 1 }}
+
+# Operator VPN clients reaching Mullvad prefixes: wgop.network sends them to
+# table {{ edge_mull_table }} via ip rules (from {{ edge_wgop_subnet }} to <prefix>),
+# where the default route above takes them into {{ edge_mull_interface }}. The outer
+# WireGuard packets to Mullvad's endpoint carry no mark, so they leave through the
+# main table.

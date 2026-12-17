@@ -1,0 +1,37 @@
+---
+# Operator VPN server interface (wgop). systemd-networkd .netdev/.network/.key,
+# the same pattern as edge_warp's kernel tunnels.
+
+- name: "{{ edge_wgop_interface }}: private key (root:systemd-network 0640)"
+  ansible.builtin.copy:
+    content: |
+      {{ edge_wgop_private_key }}
+    dest: "/etc/systemd/network/60-{{ edge_wgop_interface }}.key"
+    owner: root
+    group: systemd-network
+    mode: "0640"
+  register: edge_wgop_key_file
+  no_log: true
+
+- name: "{{ edge_wgop_interface }}: .netdev"
+  ansible.builtin.template:
+    src: wgop.netdev.j2
+    dest: "/etc/systemd/network/60-{{ edge_wgop_interface }}.netdev"
+    owner: root
+    group: root
+    mode: "0644"
+  register: edge_wgop_netdev
+
+- name: "{{ edge_wgop_interface }}: .network"
+  ansible.builtin.template:
+    src: wgop.network.j2
+    dest: "/etc/systemd/network/60-{{ edge_wgop_interface }}.network"
+    owner: root
+    group: root
+    mode: "0644"
+  register: edge_wgop_network
+
+- name: "{{ edge_wgop_interface }}: detect changes"
+  ansible.builtin.set_fact:
+    edge_wgop_changed: >-
+      {{ edge_wgop_key_file.changed or edge_wgop_netdev.changed or edge_wgop_network.changed }}

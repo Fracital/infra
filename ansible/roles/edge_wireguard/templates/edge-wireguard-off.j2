@@ -1,0 +1,39 @@
+#!/bin/sh
+# Managed by Ansible (roles/edge_wireguard). Tears the VPN interfaces down:
+# moves the networkd files aside, deletes the links, removes the ip rules, and
+# disables forwarding. The dead-man switch (edge-wireguard-deadman.timer) runs
+# this when a rollout is not confirmed from outside.
+#
+# The nftables drop-in (70-wireguard.nft) stays: without the interfaces, its
+# forward rules match nothing.
+set -u
+off=/etc/abulxt/wireguard-off
+mkdir -p "$off"
+
+# Move all networkd files for the VPN interfaces aside.
+for f in /etc/systemd/network/60-{{ edge_wgop_interface }}.* \
+         /etc/systemd/network/60-{{ edge_mull_interface }}.* \
+         /etc/systemd/network/60-{{ edge_wgexit_interface }}.*; do
+	[ -e "$f" ] && mv -f "$f" "$off/"
+done
+
+timeout 30 networkctl reload
+
+# Delete the links.
+for iface in {{ edge_wgop_interface }} {{ edge_mull_interface }} {{ edge_wgexit_interface }}; do
+	[ -e "/sys/class/net/$iface" ] && timeout 10 ip link delete "$iface"
+done
+
+# Remove ip rules at the VPN priorities (bounded loop, never open).
+for prio in {{ edge_wgop_table }} {{ edge_mull_table }} {{ edge_mull_table | int + 1 }}; do
+	for fam in -4 -6; do
+		for _ in 1 2 3; do
+			ip "$fam" rule del priority "$prio" 2>/dev/null || break
+		done
+	done
+done
+
+# Disable forwarding.
+sysctl -w net.ipv4.ip_forward=0 >/dev/null 2>&1
+
+echo "edge-wireguard-off: VPN interfaces down; networkd files in $off"
