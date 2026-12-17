@@ -4,6 +4,9 @@
 [NetDev]
 Name={{ edge_wgop_interface }}
 Kind=wireguard
+{% if edge_wgop_mtu is defined %}
+MTUBytes={{ edge_wgop_mtu | int }}
+{% endif %}
 Description=Operator VPN server (edge_wireguard)
 
 [WireGuard]

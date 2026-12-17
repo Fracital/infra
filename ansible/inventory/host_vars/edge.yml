@@ -308,24 +308,25 @@ holywisp_transparent_domains:
 # ---- Edge WireGuard consolidation (docs/edge-wireguard-consolidation.md) ----
 # Operator VPN (wgop), Mullvad client tunnel (mull0) and Mullvad-exit server (wgexit),
 # all on the edge. Off until the cutover is approved.
-edge_wireguard_enabled: false
+edge_wireguard_enabled: true
 
-# Operator VPN: reuses wg (CT 200)'s server keypair. divide DNATs public udp 51820 here
-# after Phase 3.
+# Operator VPN: reuses wg (CT 200)'s server keypair. divide DNATs public udp 51820 here.
 edge_wgop_listen_port: 51820
-edge_wgop_address: "172.16.8.1/24"
+edge_wgop_address: "172.16.8.1/32"
+edge_wgop_address_v6: "fd4a:67bb:666b::1/64"
 edge_wgop_subnet: "172.16.8.0/24"
+edge_wgop_mtu: 1360
 edge_wgop_table: 100
 
-# Mullvad client tunnel: replaces wg0-mullvad on mull (VM 101). Set the endpoint,
-# peer key and addresses in the secrets file; they come from the Mullvad account.
+# Mullvad client tunnel: replaces wg0-mullvad on mull (VM 101).
 edge_mull_mtu: 1280
 edge_mull_table: 200
 edge_mull_mark: 32769 # 0x8001, outside WARP's 0x7700/0xff00
 
 # Mullvad-exit server: reuses mull's server keypair. divide DNATs public udp 41820
-# to this port after Phase 3 (mull used 51820 internally; this edge already has 51820
-# for wgop, so the exit server uses 51821).
+# to this port (mull used 51820 internally; this edge already has 51820
+# for wgop, so the exit server uses 51821). Subnet is 172.16.6.0/24 (mull's original).
 edge_wgexit_listen_port: 51821
-edge_wgexit_address: "172.16.9.1/24"
-edge_wgexit_subnet: "172.16.9.0/24"
+edge_wgexit_address: "172.16.6.1/32"
+edge_wgexit_address_v6: "fd0d:1a36:05d4::1/64"
+edge_wgexit_subnet: "172.16.6.0/24"

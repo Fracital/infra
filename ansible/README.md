@@ -1317,7 +1317,7 @@ The role renders three systemd-networkd interfaces:
   `0x8001` / table 200, outside WARP's `0x7700/0xff00`. Operator VPN and mullvad-exit
   traffic that reaches table 200 leaves through this tunnel.
 - **`wgexit`** (Mullvad-exit server, udp 51821): reuses mull's server keypair. Exit
-  clients (`172.16.9.0/24`) are routed into `mull0` by an ip rule in `60-mull0.network`.
+  clients (`172.16.6.0/24`) are routed into `mull0` by an ip rule in `60-mull0.network`.
 
 Forwarding and masquerade are in an nftables drop-in (`/etc/nftables.d/70-wireguard.nft`)
 loaded by `edge_firewall`. The edge enables `net.ipv4.ip_forward=1` for the first time

@@ -12,6 +12,9 @@ RequiredForOnline=no
 
 [Network]
 Address={{ edge_wgop_address }}
+{% if edge_wgop_address_v6 is defined and edge_wgop_address_v6 | length > 0 %}
+Address={{ edge_wgop_address_v6 }}
+{% endif %}
 DHCP=no
 LinkLocalAddressing=no
 IPv6AcceptRA=no

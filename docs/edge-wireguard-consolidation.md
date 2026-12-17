@@ -61,9 +61,9 @@ Interfaces in the edge's one netns:
 | Interface  | Kind                    | Port                                                  | Addresses            | Routing                                                                                  |
 | ---------- | ----------------------- | ----------------------------------------------------- | -------------------- | ---------------------------------------------------------------------------------------- |
 | `warp0..3` | outbound (existing)     | n/a                                                   | `172.16.0.2/32` each | fwmark base `0x7700`, tables `0x7701..0x7704` (`edge_warp`, unchanged)                   |
-| `wgop`     | inbound server          | udp 51820                                             | `172.16.8.1/24`      | operator clients `172.16.8.0/24`, masqueraded out the edge; Mullvad prefixes via `mull0` |
+| `wgop`     | inbound server          | udp 51820                                             | `172.16.8.1/32`      | operator clients `172.16.8.0/24`, masqueraded out the edge; Mullvad prefixes via `mull0` |
 | `mull0`    | outbound Mullvad client | n/a                                                   | Mullvad-assigned     | its own fwmark and table, clear of the `0x7700/0xff00` WARP block                        |
-| `wgexit`   | inbound server          | udp 51820 (new internal port, DNAT from public 41820) | `172.16.9.1/24`      | mullvad-exit clients `172.16.9.0/24`, routed into `mull0`                                |
+| `wgexit`   | inbound server          | udp 51821 (internal port, DNAT from public 41820)     | `172.16.6.1/32`      | mullvad-exit clients `172.16.6.0/24`, routed into `mull0`                                |
 
 Route ownership moves to the edge:
 
@@ -85,7 +85,7 @@ tunnel fail closed. The new interfaces take marks and table ids outside that blo
 - `wgop` return path and Mullvad-prefix routing: table id `100`, no fwmark needed if the
   operator subnet is matched by `ip rule from 172.16.8.0/24`.
 - `mull0`: table id `200`, mark `0x8001` (outside `0x7700/0xff00`).
-- `wgexit`: `ip rule from 172.16.9.0/24 lookup 200` so exit clients leave through `mull0`.
+- `wgexit`: `ip rule from 172.16.6.0/24 lookup 200` so exit clients leave through `mull0`.
 
 `edge-router.py` keeps its WARP logic untouched. The operator and Mullvad routing is plain
 kernel policy routing (ip rule plus per-table routes), programmed by the new role, not by

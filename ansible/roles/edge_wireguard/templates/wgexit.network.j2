@@ -11,6 +11,9 @@ RequiredForOnline=no
 
 [Network]
 Address={{ edge_wgexit_address }}
+{% if edge_wgexit_address_v6 is defined and edge_wgexit_address_v6 | length > 0 %}
+Address={{ edge_wgexit_address_v6 }}
+{% endif %}
 DHCP=no
 LinkLocalAddressing=no
 IPv6AcceptRA=no
