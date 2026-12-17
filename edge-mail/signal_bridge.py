@@ -62,23 +62,34 @@ def sanitize_filename(raw_name: str, index: int) -> str:
     return cleaned[:180]
 
 
-def parse_signal_routes(raw: str) -> dict[str, str]:
-    """Parse SIGNAL_ROUTES from JSON object or comma-separated email=recipient pairs."""
+def _split_route_targets(raw_targets: str | list[Any]) -> list[str]:
+    """Split a route target spec (list or `|` / `;` delimited string) into unique targets."""
+    items = raw_targets if isinstance(raw_targets, list) else re.split(r"[|;]+", str(raw_targets or ""))
+    out: list[str] = []
+    for item in items:
+        val = str(item or "").strip()
+        if val and val not in out:
+            out.append(val)
+    return out
+
+
+def parse_signal_routes(raw: str) -> dict[str, list[str]]:
+    """Parse SIGNAL_ROUTES from JSON object or comma-separated email=target(|target...) pairs."""
     raw = (raw or "").strip()
     if not raw:
         return {}
-    routes: dict[str, str] = {}
+    routes: dict[str, list[str]] = {}
     if raw.startswith("{"):
         parsed = json.loads(raw)
         if not isinstance(parsed, dict):
             raise ValueError("SIGNAL_ROUTES JSON must be an object")
         for addr, target in parsed.items():
-            if not isinstance(addr, str) or not isinstance(target, str):
+            if not isinstance(addr, str) or not isinstance(target, (str, list)):
                 continue
             key = parseaddr(addr)[1].strip().lower() or addr.strip().lower()
-            val = target.strip()
-            if key and val:
-                routes[key] = val
+            vals = _split_route_targets(target)
+            if key and vals:
+                routes[key] = vals
         return routes
     for item in raw.split(","):
         item = item.strip()
@@ -86,16 +97,16 @@ def parse_signal_routes(raw: str) -> dict[str, str]:
             continue
         addr, target = item.split("=", 1)
         key = parseaddr(addr)[1].strip().lower() or addr.strip().lower()
-        val = target.strip()
-        if key and val:
-            routes[key] = val
+        vals = _split_route_targets(target)
+        if key and vals:
+            routes[key] = vals
     return routes
 
 
 def resolve_signal_recipients(
     meta: Any,
     default_recipient: str,
-    routes: dict[str, str],
+    routes: dict[str, list[str]],
 ) -> list[str]:
     """Resolve target Signal recipient(s) from email metadata and configured routes."""
     if not routes:
@@ -121,15 +132,15 @@ def resolve_signal_recipients(
 
     targets: list[str] = []
     for addr in raw_addrs:
-        target = routes.get(addr)
-        if not target and "@" in addr:
+        matched = routes.get(addr)
+        if not matched and "@" in addr:
             local, domain = addr.rsplit("@", 1)
             if "+" in local:
                 base_local = local.split("+", 1)[0]
-                target = routes.get(f"{base_local}@{domain}")
-        resolved = target or default_recipient
-        if resolved and resolved not in targets:
-            targets.append(resolved)
+                matched = routes.get(f"{base_local}@{domain}")
+        for resolved in matched or [default_recipient]:
+            if resolved and resolved not in targets:
+                targets.append(resolved)
 
     return targets or [default_recipient]
 
@@ -142,7 +153,7 @@ class BridgeConfig:
     rpc_host: str = "127.0.0.1"
     rpc_port: int = 7583
     recipient: str = ""
-    routes: dict[str, str] = field(default_factory=dict)
+    routes: dict[str, list[str]] = field(default_factory=dict)
     attach_dir: Path = Path("/var/lib/lilxan/mail-attachments")
     rpc_timeout: float = RPC_TIMEOUT_SECONDS
 

@@ -815,24 +815,29 @@ class TestSignalBridge(unittest.TestCase):
         self.assertTrue(found_mono, styles)
 
     def test_signal_routes_matching_and_fallback(self) -> None:
-        routes = signal_bridge.parse_signal_routes("alice@example.com=+15550101111, bob@example.com=+15550102222")
+        routes = signal_bridge.parse_signal_routes(
+            "alice@example.com=+15550101111|+15550103333, bob@example.com=+15550102222"
+        )
         self.assertEqual(
             routes,
-            {"alice@example.com": "+15550101111", "bob@example.com": "+15550102222"},
+            {
+                "alice@example.com": ["+15550101111", "+15550103333"],
+                "bob@example.com": ["+15550102222"],
+            },
         )
-        # Exact match routes only to the mapped recipient.
+        # Exact match routes to all mapped recipients for that address.
         self.assertEqual(
             signal_bridge.resolve_signal_recipients(
                 {"rcpt_to": ["ALICE@Example.com"]}, "+15550109999", routes
             ),
-            ["+15550101111"],
+            ["+15550101111", "+15550103333"],
         )
-        # Plus-addressed match routes to the base local-part recipient.
+        # Plus-addressed match routes to the base local-part recipients.
         self.assertEqual(
             signal_bridge.resolve_signal_recipients(
                 {"rcpt_to": ["alice+tag@example.com"]}, "+15550109999", routes
             ),
-            ["+15550101111"],
+            ["+15550101111", "+15550103333"],
         )
         # Unmapped address falls back to default recipient.
         self.assertEqual(
@@ -841,12 +846,12 @@ class TestSignalBridge(unittest.TestCase):
             ),
             ["+15550109999"],
         )
-        # Multi-recipient mail delivers to both mapped and default recipients.
+        # Multi-recipient mail delivers to mapped + default recipients without duplicates.
         self.assertEqual(
             signal_bridge.resolve_signal_recipients(
                 {"rcpt_to": ["alice@example.com", "other@example.com"]}, "+15550109999", routes
             ),
-            ["+15550101111", "+15550109999"],
+            ["+15550101111", "+15550103333", "+15550109999"],
         )
 
 
