@@ -31,14 +31,12 @@ Table={{ edge_mull_table | int }}
 
 # Marked traffic uses this table.
 [RoutingPolicyRule]
-Family=both
 FirewallMark={{ edge_mull_mark | int }}
 Table={{ edge_mull_table | int }}
 Priority={{ edge_mull_table | int }}
 
 # Mullvad-exit clients ({{ edge_wgexit_subnet }}) use Mullvad.
 [RoutingPolicyRule]
-Family=both
 From={{ edge_wgexit_subnet }}
 Table={{ edge_mull_table | int }}
 Priority={{ edge_mull_table | int + 1 }}
