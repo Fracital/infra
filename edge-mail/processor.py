@@ -33,13 +33,18 @@ PDF_TIMEOUT_SECONDS = 15
 ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff\u034f\u00ad\u2060]")
 MULTI_BLANK_RE = re.compile(r"\n{3,}")
 MULTI_SPACE_RE = re.compile(r"[ \t]+")
+# font-size:0 is not here on purpose. MJML and react-email templates set
+# font-size:0px on column wrappers to remove inline-block gaps and reset the
+# size on the children. Skipping that subtree dropped whole transactional
+# mails (the 2026-12-17 03:16 UTC Anthropic sign-in mail came out as
+# "(empty body)"). FONT_SIZE_RE handles it per text node instead.
 INVISIBLE_STYLE_RE = re.compile(
     r"(?:display\s*:\s*none"
     r"|visibility\s*:\s*hidden"
-    r"|opacity\s*:\s*0(?:\.0+)?(?:\s*;|\s*$)"
-    r"|font-size\s*:\s*0(?:px|pt|em|rem|%)?(?:\s*;|\s*$))",
+    r"|opacity\s*:\s*0(?:\.0+)?(?:\s*;|\s*$))",
     re.IGNORECASE,
 )
+FONT_SIZE_RE = re.compile(r"(?:^|;)\s*font-size\s*:\s*([0-9]*\.?[0-9]+)", re.IGNORECASE)
 STYLE_DIM_RE = re.compile(
     r"(?:^|;)\s*(width|height)\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*(?:px)?\s*(?:;|$)",
     re.IGNORECASE,
@@ -185,8 +190,11 @@ class _HTMLToMarkdownParser(HTMLParser):
         {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
     )
 
-    def __init__(self) -> None:
+    def __init__(self, honor_hidden_styles: bool = True) -> None:
         super().__init__(convert_charrefs=True)
+        self._honor_hidden_styles = honor_hidden_styles
+        # (tag, text suppressed by an inherited font-size of 0)
+        self._font_stack: list[tuple[str, bool]] = []
         self._out: list[str] = []
         self._skip_depth: int = 0
         self._invisible_stack: list[bool] = []
@@ -246,7 +254,12 @@ class _HTMLToMarkdownParser(HTMLParser):
             return
 
         style = attrs.get("style", "")
-        if tag in self.SKIP_TAGS or "hidden" in attrs or (style and INVISIBLE_STYLE_RE.search(style)):
+        style_hidden = bool(style and INVISIBLE_STYLE_RE.search(style))
+        if self._honor_hidden_styles:
+            style_hidden = style_hidden or "hidden" in attrs
+        else:
+            style_hidden = False
+        if tag in self.SKIP_TAGS or style_hidden:
             is_hidden = True
             if not is_void:
                 self._skip_depth += 1
@@ -255,6 +268,14 @@ class _HTMLToMarkdownParser(HTMLParser):
 
         if not is_void:
             self._invisible_stack.append(is_hidden)
+            zero_font = self._font_stack[-1][1] if self._font_stack else False
+            size_match = FONT_SIZE_RE.search(style) if style else None
+            if size_match:
+                try:
+                    zero_font = float(size_match.group(1)) == 0.0
+                except ValueError:
+                    pass
+            self._font_stack.append((tag, zero_font and self._honor_hidden_styles))
 
         if tag == "img":
             if _is_tracking_pixel(attrs):
@@ -390,6 +411,14 @@ class _HTMLToMarkdownParser(HTMLParser):
         if self._invisible_stack:
             self._invisible_stack.pop()
 
+        # Unclosed <p>/<td>/<li> are common in mail HTML. Pop back to the
+        # matching tag so one omitted end tag does not shift every later
+        # font-size state.
+        for idx in range(len(self._font_stack) - 1, -1, -1):
+            if self._font_stack[idx][0] == tag:
+                del self._font_stack[idx:]
+                break
+
         if tag in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "section", "article", "header", "footer"):
             if self._cell_buf is not None:
                 if self._cell_buf and not self._cell_buf[-1].endswith(" "):
@@ -475,6 +504,8 @@ class _HTMLToMarkdownParser(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._skip_depth > 0:
             return
+        if self._font_stack and self._font_stack[-1][1]:
+            return
         if self._pre_depth > 0:
             self._emit(data)
             return
@@ -512,9 +543,15 @@ class _HTMLToMarkdownParser(HTMLParser):
         return clean_markdown(raw)
 
 
-def html_to_markdown(html_text: str) -> str:
-    """Sanitize HTML and convert it to clean Markdown."""
-    parser = _HTMLToMarkdownParser()
+def html_to_markdown(html_text: str, honor_hidden_styles: bool = True) -> str:
+    """Sanitize HTML and convert it to clean Markdown.
+
+    honor_hidden_styles=False keeps text under display:none, visibility,
+    opacity and font-size:0 styles. process_email uses it as a second pass
+    when the strict pass returns nothing, so a template that hides its
+    wrapper still reaches Signal.
+    """
+    parser = _HTMLToMarkdownParser(honor_hidden_styles=honor_hidden_styles)
     parser.feed(html_text)
     parser.close()
     return parser.get_markdown()
@@ -919,9 +956,14 @@ def process_email(
     body_md = ""
     body_source = "empty"
     if html_parts:
-        body_md = html_to_markdown("\n\n".join(html_parts))
+        joined_html = "\n\n".join(html_parts)
+        body_md = html_to_markdown(joined_html)
         if body_md:
             body_source = "html"
+        elif not plain_parts:
+            body_md = html_to_markdown(joined_html, honor_hidden_styles=False)
+            if body_md:
+                body_source = "html-lenient"
     if not body_md and plain_parts:
         body_md = clean_markdown("\n\n".join(plain_parts))
         if body_md:
@@ -936,7 +978,7 @@ def process_email(
             candidate = (
                 clean_markdown(decoded)
                 if ctype == "text/plain"
-                else html_to_markdown(decoded)
+                else html_to_markdown(decoded) or html_to_markdown(decoded, honor_hidden_styles=False)
             )
             if candidate:
                 body_md = candidate

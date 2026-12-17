@@ -221,6 +221,20 @@ class EdgeMailServer:
         os.replace(tmp_path, final_path)
         return final_path
 
+    def _keep_empty_body_copy(self, key: str, raw_email: bytes, keep: int = 20) -> None:
+        try:
+            empty_dir = self.config.spool_dir.parent / "empty-body"
+            empty_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            target = empty_dir / (Path(key).stem + ".eml")
+            target.write_bytes(raw_email)
+            os.chmod(target, 0o600)
+            copies = sorted(empty_dir.glob("*.eml"))
+            for stale in copies[:-keep]:
+                stale.unlink(missing_ok=True)
+            LOG.warning("Kept raw copy of empty-body mail at %s", target)
+        except OSError as exc:
+            LOG.error("Could not keep empty-body copy for %s: %s", key, exc)
+
     async def _deliver_one(self, path: Path) -> bool:
         key = path.name
         if key in self._active_deliveries:
@@ -244,6 +258,9 @@ class EdgeMailServer:
                     processed["meta"].get("plain_part_count", 0),
                     processed["meta"].get("fallback_part_count", 0),
                 )
+                # The spool file is deleted after delivery, so without this
+                # copy an empty-body mail cannot be reproduced afterwards.
+                await asyncio.to_thread(self._keep_empty_body_copy, key, raw_email)
             bridge_payload = {
                 "message": processed["message"],
                 "attachments": processed["attachments"],

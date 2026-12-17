@@ -161,6 +161,44 @@ class TestHTMLSanitizationAndMarkdown(unittest.TestCase):
         self.assertNotIn("(empty body)", result["message"])
         self.assertEqual(result["meta"]["body_source"], "fallback")
 
+    def test_mjml_font_size_zero_wrappers_keep_body(self) -> None:
+        # MJML and react-email set font-size:0px on column wrappers and reset
+        # it on the content. The 2026-12-17 Anthropic sign-in mail arrived
+        # as "(empty body)" because the wrapper subtree was skipped.
+        html = """<html><head><title>t</title></head><body>
+        <div style="display:none;opacity:0;max-height:0">Preheader text</div>
+        <table><tr><td style="direction:ltr;font-size:0px;padding:20px 0">
+        <div style="font-size:0px;text-align:left;display:inline-block;width:100%">
+        <div style="font-family:Arial;font-size:16px;line-height:24px">Click below to sign in.</div>
+        <a href="https://example.test/magic-link#token" style="font-size:16px">Sign in</a>
+        </div></td></tr></table></body></html>"""
+        md = processor.html_to_markdown(html)
+        self.assertIn("Click below to sign in.", md)
+        self.assertIn("[Sign in](https://example.test/magic-link#token)", md)
+        self.assertNotIn("Preheader text", md)
+
+    def test_font_size_zero_padding_text_is_still_dropped(self) -> None:
+        md = processor.html_to_markdown('<div style="font-size:0">padding junk</div><p>Real text</p>')
+        self.assertEqual(md, "Real text")
+
+    def test_unclosed_tags_do_not_leak_font_size_state(self) -> None:
+        html = '<div style="font-size:0"><p>junk</div><p>Visible after unclosed p'
+        self.assertEqual(processor.html_to_markdown(html), "Visible after unclosed p")
+
+    def test_fully_hidden_html_body_uses_lenient_pass(self) -> None:
+        msg = EmailMessage()
+        msg["From"] = "no-reply@example.test"
+        msg["To"] = "user@example.test"
+        msg["Subject"] = "Your secure link"
+        msg.set_content(
+            '<html><body><div style="opacity:0">Open https://example.test/link</div></body></html>',
+            subtype="html",
+        )
+        result = processor.process_email(msg.as_bytes())
+        self.assertIn("https://example.test/link", result["message"])
+        self.assertNotIn("(empty body)", result["message"])
+        self.assertEqual(result["meta"]["body_source"], "html-lenient")
+
     def test_html_sanitization_and_markdown_elements(self) -> None:
         html = """
         <html>
