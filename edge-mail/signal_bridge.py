@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import socket
+import time
 import uuid
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -29,6 +30,7 @@ LOG = logging.getLogger("signal-bridge")
 
 MAX_REQUEST_BYTES = 64 * 1024 * 1024
 RPC_TIMEOUT_SECONDS = 30.0
+MAX_RPC_REPLY_BYTES = 1024 * 1024
 SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -272,26 +274,42 @@ def send_signal_rpc(
     }
     raw_req = (json.dumps(req_obj, ensure_ascii=False) + "\n").encode("utf-8")
 
+    # signal-cli may send unsolicited receive notifications before the reply
+    # to this request. The first line on the socket is not necessarily an ack.
+    deadline = time.monotonic() + timeout
     with socket.create_connection((rpc_host, rpc_port), timeout=timeout) as sock:
-        sock.settimeout(timeout)
         sock.sendall(raw_req)
-        chunks: list[bytes] = []
+        pending = bytearray()
+        total_bytes = 0
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("timed out waiting for matching Signal send acknowledgement")
+            sock.settimeout(remaining)
             buf = sock.recv(65536)
             if not buf:
                 break
-            chunks.append(buf)
-            if b"\n" in buf:
-                break
-
-    raw_resp = b"".join(chunks).decode("utf-8", errors="replace").strip()
-    if not raw_resp:
-        raise RuntimeError("empty response from signal-cli JSON-RPC daemon")
-    first_line = raw_resp.splitlines()[0]
-    resp_obj = json.loads(first_line)
-    if not isinstance(resp_obj, dict):
-        raise RuntimeError("invalid JSON-RPC response object")
-    return resp_obj
+            total_bytes += len(buf)
+            if total_bytes > MAX_RPC_REPLY_BYTES:
+                raise RuntimeError("Signal JSON-RPC reply exceeds size limit")
+            pending.extend(buf)
+            while b"\n" in pending:
+                line, _, rest = pending.partition(b"\n")
+                pending = bytearray(rest)
+                if not line.strip():
+                    continue
+                try:
+                    frame = json.loads(line)
+                except (UnicodeDecodeError, ValueError) as exc:
+                    raise RuntimeError("invalid Signal JSON-RPC reply") from exc
+                if not isinstance(frame, dict):
+                    raise RuntimeError("invalid Signal JSON-RPC reply object")
+                if frame.get("id") != req_obj["id"]:
+                    continue
+                if "result" not in frame and "error" not in frame:
+                    raise RuntimeError("matching Signal send reply has no result or error")
+                return frame
+    raise RuntimeError("Signal connection closed without a matching send acknowledgement")
 
 
 class _BridgeHTTPServer(ThreadingHTTPServer):
@@ -433,6 +451,9 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     LOG.error("signal-cli RPC error: %s", rpc_resp["error"])
                     response_status = HTTPStatus.BAD_GATEWAY
                     response_body = {"ok": False, "error": rpc_resp["error"]}
+                elif rpc_resp.get("result") is None:
+                    response_status = HTTPStatus.BAD_GATEWAY
+                    response_body = {"ok": False, "error": "Signal send was not confirmed"}
                 else:
                     response_status = HTTPStatus.OK
                     response_body = {"ok": True, "result": rpc_resp.get("result")}

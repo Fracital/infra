@@ -103,6 +103,64 @@ def _make_xlsx_bytes(shared_strings: list[str], rows: list[list[tuple[str, str, 
 
 
 class TestHTMLSanitizationAndMarkdown(unittest.TestCase):
+    def test_inline_named_html_part_is_message_body(self) -> None:
+        # Some transactional mail includes an inline filename on the root
+        # HTML MIME part. It is still the message body, not an attachment.
+        msg = EmailMessage()
+        msg["From"] = "no-reply@example.test"
+        msg["To"] = "user@example.test"
+        msg["Subject"] = "Your test verification code"
+        msg.make_related()
+        body = EmailMessage()
+        body.set_content(
+            "<html><body><p>Enter code <strong>123456</strong> to sign in.</p></body></html>",
+            subtype="html",
+        )
+        body.add_header("Content-Disposition", "inline", filename="message.html")
+        msg.attach(body)
+
+        result = processor.process_email(msg.as_bytes())
+        self.assertIn("Enter code", result["message"])
+        self.assertIn("123456", result["message"])
+        self.assertNotIn("(empty body)", result["message"])
+        self.assertNotIn("message.html", result["converted_pruned"])
+        self.assertEqual(result["meta"]["body_source"], "html")
+
+    def test_named_related_html_without_disposition_is_body_fallback(self) -> None:
+        msg = EmailMessage()
+        msg["From"] = "no-reply@example.test"
+        msg["To"] = "user@example.test"
+        msg["Subject"] = "Your verification link"
+        msg.make_related()
+        body = EmailMessage()
+        body.set_content(
+            "<html><body><p>Use <a href='https://example.test/login'>this link</a></p></body></html>",
+            subtype="html",
+        )
+        body.set_param("name", "email.html", header="Content-Type")
+        msg.attach(body)
+
+        result = processor.process_email(msg.as_bytes())
+        self.assertIn("[this link](https://example.test/login)", result["message"])
+        self.assertNotIn("(empty body)", result["message"])
+        self.assertEqual(result["meta"]["body_source"], "fallback")
+        self.assertNotIn("email.html", result["converted_pruned"])
+
+    def test_amp_html_only_body_fallback(self) -> None:
+        msg = EmailMessage()
+        msg["From"] = "no-reply@example.test"
+        msg["To"] = "user@example.test"
+        msg["Subject"] = "Your sign-in code"
+        msg.make_mixed()
+        body = EmailMessage()
+        body.set_content("<html><body><p>Code 654321</p></body></html>", subtype="x-amp-html")
+        msg.attach(body)
+
+        result = processor.process_email(msg.as_bytes())
+        self.assertIn("Code 654321", result["message"])
+        self.assertNotIn("(empty body)", result["message"])
+        self.assertEqual(result["meta"]["body_source"], "fallback")
+
     def test_html_sanitization_and_markdown_elements(self) -> None:
         html = """
         <html>
@@ -404,6 +462,28 @@ class TestAttachmentConversionAndPruning(unittest.TestCase):
 
 
 class TestSMTPServerAndDelivery(unittest.TestCase):
+    def test_bridge_json_error_is_not_confirmed_as_delivery(self) -> None:
+        class Unacknowledged:
+            status = 200
+            headers = {"Content-Type": "application/json"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return None
+
+            def read(self, _limit=-1):
+                return b'{"ok": false, "error": "unconfirmed"}'
+
+        with mock.patch.object(urllib.request, "urlopen", return_value=Unacknowledged()):
+            with self.assertRaisesRegex(RuntimeError, "not confirmed"):
+                smtp_server._post_to_bridge(
+                    "http://127.0.0.1:7584/deliver",
+                    "test-token",
+                    {"message": "Test message", "attachments": []},
+                )
+
     def test_smtp_relay_rejection_spool_and_bridge_delivery(self) -> None:
         delivered: list[dict] = []
         auth_headers: list[str] = []
@@ -507,6 +587,53 @@ class TestSMTPServerAndDelivery(unittest.TestCase):
 
 
 class TestSignalBridge(unittest.TestCase):
+    def test_rpc_ignores_notification_until_matching_send_ack(self) -> None:
+        listen = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listen.bind(("127.0.0.1", 0))
+        listen.listen(1)
+        port = listen.getsockname()[1]
+
+        def serve() -> None:
+            with listen:
+                conn, _ = listen.accept()
+                with conn:
+                    request = b""
+                    while b"\n" not in request:
+                        request += conn.recv(1024)
+                    req = json.loads(request.split(b"\n")[0])
+                    unrelated = {"jsonrpc": "2.0", "method": "receive", "params": {}}
+                    ack = {"jsonrpc": "2.0", "id": req["id"], "result": {"timestamp": 12345}}
+                    conn.sendall((json.dumps(unrelated) + "\n" + json.dumps(ack) + "\n").encode())
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        result = signal_bridge.send_signal_rpc(
+            "127.0.0.1", port, "+15550109999", "Test message", [], timeout=2.0
+        )
+        thread.join(timeout=2.0)
+        self.assertEqual(result["result"]["timestamp"], 12345)
+
+    def test_rpc_rejects_notification_without_matching_ack(self) -> None:
+        listen = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listen.bind(("127.0.0.1", 0))
+        listen.listen(1)
+        port = listen.getsockname()[1]
+
+        def serve() -> None:
+            with listen:
+                conn, _ = listen.accept()
+                with conn:
+                    conn.recv(2048)
+                    conn.sendall(b'{"jsonrpc":"2.0","method":"receive","params":{}}\n')
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        with self.assertRaisesRegex(RuntimeError, "matching"):
+            signal_bridge.send_signal_rpc(
+                "127.0.0.1", port, "+15550109999", "Test message", [], timeout=2.0
+            )
+        thread.join(timeout=2.0)
+
     def test_health_auth_deliver_and_cleanup(self) -> None:
         rpc_requests: list[dict] = []
         observed_files_during_rpc: list[bool] = []

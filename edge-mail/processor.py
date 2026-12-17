@@ -865,6 +865,7 @@ def process_email(
     html_parts: list[str] = []
     plain_parts: list[str] = []
     attachment_parts: list[Any] = []
+    fallback_text_parts: list[tuple[Any, str, str]] = []
 
     if msg.is_multipart():
         for part in msg.walk():
@@ -874,7 +875,14 @@ def process_email(
             disp = (part.get_content_disposition() or "").lower()
             filename = part.get_filename()
 
-            is_body = disp != "attachment" and not filename and ctype in ("text/html", "text/plain")
+            # MIME multipart/related roots sometimes have an inline filename.
+            # They are message bodies even though get_filename() is populated.
+            # Only a named part without an inline disposition is an attachment.
+            is_body = (
+                ctype in ("text/html", "text/plain")
+                and disp != "attachment"
+                and (not filename or disp == "inline")
+            )
             if is_body:
                 payload = part.get_payload(decode=True) or b""
                 decoded = _decode_text_bytes(payload, part.get_content_charset())
@@ -884,6 +892,19 @@ def process_email(
                     plain_parts.append(decoded)
             else:
                 attachment_parts.append(part)
+                # Nonstandard transactional MIME often names a root text part
+                # without marking it as an attachment. Retain it as a fallback
+                # only if no ordinary body is usable.
+                if disp != "attachment" and ctype in (
+                    "text/html",
+                    "text/plain",
+                    "text/x-amp-html",
+                    "application/xhtml+xml",
+                ):
+                    payload = part.get_payload(decode=True) or b""
+                    fallback_text_parts.append(
+                        (part, ctype, _decode_text_bytes(payload, part.get_content_charset()))
+                    )
     else:
         ctype = msg.get_content_type().lower()
         payload = msg.get_payload(decode=True) or b""
@@ -896,10 +917,32 @@ def process_email(
             attachment_parts.append(msg)
 
     body_md = ""
+    body_source = "empty"
     if html_parts:
         body_md = html_to_markdown("\n\n".join(html_parts))
+        if body_md:
+            body_source = "html"
     if not body_md and plain_parts:
         body_md = clean_markdown("\n\n".join(plain_parts))
+        if body_md:
+            body_source = "plain"
+    if not body_md and fallback_text_parts:
+        ordered_candidates = sorted(
+            fallback_text_parts,
+            key=lambda entry: 0 if entry[1] in ("text/html", "application/xhtml+xml")
+            else 1 if entry[1] == "text/plain" else 2,
+        )
+        for part, ctype, decoded in ordered_candidates:
+            candidate = (
+                clean_markdown(decoded)
+                if ctype == "text/plain"
+                else html_to_markdown(decoded)
+            )
+            if candidate:
+                body_md = candidate
+                body_source = "fallback"
+                attachment_parts.remove(part)
+                break
     if not body_md:
         body_md = "(empty body)"
     body_md = truncate_text(body_md, MAX_BODY_CHARS, marker="\n\n[Body truncated]")
@@ -994,5 +1037,9 @@ def process_email(
             "message_id": message_id,
             "mail_from": mail_from,
             "rcpt_to": list(rcpt_to or []),
+            "body_source": body_source,
+            "html_part_count": len(html_parts),
+            "plain_part_count": len(plain_parts),
+            "fallback_part_count": len(fallback_text_parts),
         },
     }

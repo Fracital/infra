@@ -130,6 +130,18 @@ def _post_to_bridge(bridge_url: str, bridge_token: str, payload: dict[str, Any])
         status = getattr(resp, "status", 200)
         if not (200 <= status < 300):
             raise RuntimeError(f"bridge returned HTTP {status}")
+        # The SMTP spool is our durable retry queue. A 2xx status without a
+        # confirmed Signal result must never cause the original email to be
+        # deleted. Reject empty, malformed or explicitly failed responses.
+        response_bytes = resp.read(65537)
+        if len(response_bytes) > 65536:
+            raise RuntimeError("Signal delivery not confirmed: oversized bridge reply")
+        try:
+            response = json.loads(response_bytes.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise RuntimeError("Signal delivery not confirmed: invalid bridge reply") from exc
+        if not isinstance(response, dict) or response.get("ok") is not True:
+            raise RuntimeError("Signal delivery not confirmed by bridge")
 
 
 class EdgeMailServer:
@@ -224,6 +236,14 @@ class EdgeMailServer:
                 record.get("rcpt_to") or [],
                 record.get("mail_from") or "",
             )
+            if processed["meta"].get("body_source") == "empty":
+                LOG.warning(
+                    "Mail body extraction was empty for %s (html=%d, plain=%d, fallback=%d)",
+                    key,
+                    processed["meta"].get("html_part_count", 0),
+                    processed["meta"].get("plain_part_count", 0),
+                    processed["meta"].get("fallback_part_count", 0),
+                )
             bridge_payload = {
                 "message": processed["message"],
                 "attachments": processed["attachments"],
