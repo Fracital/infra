@@ -312,7 +312,7 @@ edge_wireguard_enabled: true
 
 # Operator VPN: reuses wg (CT 200)'s server keypair. divide DNATs public udp 51820 here.
 edge_wgop_listen_port: 51820
-edge_wgop_address: "172.16.8.1/32"
+edge_wgop_address: "172.16.8.1/24"
 edge_wgop_address_v6: "fd4a:67bb:666b::1/64"
 edge_wgop_subnet: "172.16.8.0/24"
 edge_wgop_mtu: 1360
@@ -327,6 +327,6 @@ edge_mull_mark: 32769 # 0x8001, outside WARP's 0x7700/0xff00
 # to this port (mull used 51820 internally; this edge already has 51820
 # for wgop, so the exit server uses 51821). Subnet is 172.16.6.0/24 (mull's original).
 edge_wgexit_listen_port: 51821
-edge_wgexit_address: "172.16.6.1/32"
+edge_wgexit_address: "172.16.6.1/24"
 edge_wgexit_address_v6: "fd0d:1a36:05d4::1/64"
 edge_wgexit_subnet: "172.16.6.0/24"

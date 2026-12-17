@@ -19,15 +19,8 @@ DHCP=no
 LinkLocalAddressing=no
 IPv6AcceptRA=no
 
-# Operator traffic to the fleet LAN uses the main table (eth0 on-link route).
-[RoutingPolicyRule]
-From={{ edge_wgop_subnet }}
-To=172.16.5.0/24
-Table=main
-Priority={{ edge_wgop_table | int - 2 }}
-
 # Operator traffic to Mullvad prefixes goes via the Mullvad tunnel.
-# These rules have higher priority (lower number) than the catch-all below.
+# All other operator traffic (fleet LAN and internet) uses the main table (eth0, masqueraded).
 {% for prefix in edge_wgop_mullvad_prefixes %}
 [RoutingPolicyRule]
 From={{ edge_wgop_subnet }}
@@ -35,16 +28,3 @@ To={{ prefix }}
 Table={{ edge_mull_table | int }}
 Priority={{ edge_wgop_table | int - 1 }}
 {% endfor %}
-
-# All other operator traffic goes to table {{ edge_wgop_table }}.
-[RoutingPolicyRule]
-From={{ edge_wgop_subnet }}
-Table={{ edge_wgop_table | int }}
-Priority={{ edge_wgop_table | int }}
-
-# In table {{ edge_wgop_table }}: default unreachable (operator VPN is a split tunnel,
-# not a full tunnel; only the LAN and Mullvad prefixes are reachable).
-[Route]
-Destination=0.0.0.0/0
-Table={{ edge_wgop_table | int }}
-Type=unreachable

@@ -21,7 +21,7 @@ edge_wgop_interface: wgop
 edge_wgop_listen_port: 51820
 
 # The operator client subnet and the server's addresses within it.
-edge_wgop_address: "172.16.8.1/32"
+edge_wgop_address: "172.16.8.1/24"
 edge_wgop_address_v6: "fd4a:67bb:666b::1/64"
 edge_wgop_subnet: "172.16.8.0/24"
 
@@ -93,7 +93,7 @@ edge_wgexit_interface: wgexit
 edge_wgexit_listen_port: 51821
 
 # Exit-client subnet and server addresses (matches mull VM 101's wg0.conf).
-edge_wgexit_address: "172.16.6.1/32"
+edge_wgexit_address: "172.16.6.1/24"
 edge_wgexit_address_v6: "fd0d:1a36:05d4::1/64"
 edge_wgexit_subnet: "172.16.6.0/24"
 
