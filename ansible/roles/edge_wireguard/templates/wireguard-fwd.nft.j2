@@ -1,0 +1,36 @@
+# edge-wireguard nftables drop-in: VPN forwarding and masquerade.
+# Managed by Ansible (roles/edge_wireguard). Loaded by edge_firewall's base ruleset
+# via /etc/nftables.d/*.nft include.
+#
+# This is a posture change: the edge forwarded nothing before this role
+# (docs/edge-wireguard-consolidation.md "The tradeoff"). Forwarding is restricted to
+# the VPN subnets; masquerade is source-restricted.
+
+# Accept WireGuard listener ports on the edge.
+add element inet filter udp_accept { {{ edge_wgop_listen_port }}, {{ edge_wgexit_listen_port }} }
+
+# Forward chain: allow VPN client traffic through the edge.
+# The base ruleset's forward chain has policy drop; these rules admit only the
+# VPN subnets.
+add rule inet filter forward iifname "{{ edge_wgop_interface }}" accept
+add rule inet filter forward oifname "{{ edge_wgop_interface }}" ct state established,related accept
+add rule inet filter forward iifname "{{ edge_wgexit_interface }}" accept
+add rule inet filter forward oifname "{{ edge_wgexit_interface }}" ct state established,related accept
+add rule inet filter forward iifname "{{ edge_mull_interface }}" ct state established,related accept
+add rule inet filter forward oifname "{{ edge_mull_interface }}" accept
+
+# NAT table: masquerade VPN client subnets leaving via eth0 (to the LAN) and
+# via {{ edge_mull_interface }} (to Mullvad).
+table ip edge_wireguard_nat
+delete table ip edge_wireguard_nat
+table ip edge_wireguard_nat {
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		# Operator clients leaving to the LAN: masquerade so the fleet sees 172.16.5.10.
+		ip saddr {{ edge_wgop_subnet }} oifname "eth0" masquerade
+		# Operator clients leaving to Mullvad: masquerade to the Mullvad-assigned address.
+		ip saddr {{ edge_wgop_subnet }} oifname "{{ edge_mull_interface }}" masquerade
+		# Exit clients leaving to Mullvad.
+		ip saddr {{ edge_wgexit_subnet }} oifname "{{ edge_mull_interface }}" masquerade
+	}
+}

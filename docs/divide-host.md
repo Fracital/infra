@@ -1182,3 +1182,69 @@ holyWisp `/knet/` and `/wisp/` hit the game sockets on the same host instead of 
   pointing at `.94`.
 - `CT 203` was stopped with `onboot: 0`, and its `4-5,20-21` CPU threads and `6144` MB RAM moved
   to `CT 201` (`cores: 10`, `memory: 14336`, `lxc.cgroup2.cpuset.cpus: 0-2,4-5,16-18,20-21`).
+
+## WireGuard consolidation cutover (hand changes on divide)
+
+Moves the operator VPN (wg, CT 200), Mullvad client tunnel and Mullvad-exit server (mull,
+VM 101) onto edge (CT 201). The Ansible role `edge_wireguard` configures the edge side;
+this section records the divide-side hand changes that complete the cutover. Full plan in
+`docs/edge-wireguard-consolidation.md`.
+
+### DNAT table changes (`/etc/nftables.conf`)
+
+In `table ip divide_nat`, chain `prerouting`:
+
+1. **Operator VPN**: change `udp dport 51820 dnat to 172.16.5.11` (wg) to
+   `udp dport 51820 dnat to 172.16.5.10` (edge). The edge reuses wg's server keypair, so
+   operator clients see no change to their `[Peer] PublicKey` or `Endpoint`.
+2. **Mullvad-exit server**: change `udp dport 41820 dnat to 172.16.5.6:51820` (mull) to
+   `udp dport 41820 dnat to 172.16.5.10:51821` (edge wgexit). The external port stays
+   41820, but the edge listens on 51821 internally (51820 is taken by wgop).
+
+### Bridge firewall changes (`table bridge divide_guests`)
+
+In `chain forward`:
+
+1. **Remove** the wg bridge rules: the two lines allowing `udp dport 51820` to and from wg
+   (`{ "veth200i0", "fwpr200p0" }` at `172.16.5.11`). Traffic arrives at the edge over
+   the DNAT (routed path), not the bridge.
+2. **Remove** the mull bridge rules: the two lines allowing traffic between mull
+   (`{ "tap101i0", "fwpr101p0" }`) and chat (`172.16.5.64`) / amph (`172.16.5.3`).
+   The Mullvad client tunnel now runs on the edge; mull's VM is stopped.
+3. **Remove** the anti-spoof entries for wg (`veth200i0 . 172.16.5.11`) and mull
+   (`tap101i0 . 172.16.5.6`) from the `ports` set, once the guests are stopped.
+
+### Proxmox firewall files
+
+1. **`/etc/pve/firewall/201.fw`** (edge): add `IN UDP 51820` (wgop) and `IN UDP 51821`
+   (wgexit) to the `[RULES]` section.
+2. **`/etc/pve/firewall/200.fw`** (wg): can be left in place (inert once the CT is stopped)
+   or removed with the CT.
+3. **`/etc/pve/firewall/101.fw`** (mull): can be left in place or removed with the VM.
+
+### Guest lifecycle
+
+1. **Stop wg** (CT 200): `pct stop 200`, then `pct set 200 --onboot 0`.
+2. **Stop mull** (VM 101): `qm stop 101`, then `qm set 101 --onboot 0`.
+3. **Free resources**: wg's thread 7 and 1 GiB, mull's 1 GiB. Thread 7 was shared with
+   vault (CT 100). Memory freed: 2 GiB total.
+
+### Guest tags
+
+After the cutover, update tags:
+
+- `edge` (CT 201): add `out-mullvad` and `wireguard` to its tags
+- `wg` (CT 200): add `stopped` (or remove entirely if destroyed)
+- `mull` (VM 101): add `stopped` (or remove entirely if destroyed)
+
+### Verification
+
+After the DNAT flip and before stopping the old guests:
+
+1. Connect as the operator VPN client: `wg show` shows the handshake with the edge's
+   endpoint, LAN hosts at `172.16.5.0/24` are reachable, and traffic to Mullvad prefixes
+   exits via the edge's `mull0`.
+2. Connect as a Mullvad-exit client on port 41820: the handshake completes, `curl
+   ifconfig.me` returns the Mullvad exit IP.
+3. WARP tunnels still work: the edge's `warp0..3` are unaffected (different marks and tables).
+4. Edge HTTPS serves: `curl -I https://91.199.82.174` returns 200 from holyWisp.

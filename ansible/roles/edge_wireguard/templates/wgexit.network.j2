@@ -1,0 +1,16 @@
+# Managed by Ansible (roles/edge_wireguard). Mullvad-exit server network.
+# Exit clients ({{ edge_wgexit_subnet }}) are routed into the Mullvad tunnel
+# ({{ edge_mull_interface }}) via ip rules in mull.network:
+#   from {{ edge_wgexit_subnet }} -> table {{ edge_mull_table }}
+# Masquerade is in the nftables drop-in (70-wireguard.nft).
+[Match]
+Name={{ edge_wgexit_interface }}
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+Address={{ edge_wgexit_address }}
+DHCP=no
+LinkLocalAddressing=no
+IPv6AcceptRA=no

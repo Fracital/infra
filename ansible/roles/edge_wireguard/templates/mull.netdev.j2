@@ -1,0 +1,18 @@
+# Managed by Ansible (roles/edge_wireguard). Mullvad client tunnel.
+# Replaces wg0-mullvad on mull (VM 101). Operator VPN clients and mullvad-exit
+# clients leave through this tunnel. RouteTable=off: routes are in the .network file.
+[NetDev]
+Name={{ edge_mull_interface }}
+Kind=wireguard
+MTUBytes={{ edge_mull_mtu | int }}
+Description=Mullvad client tunnel (edge_wireguard)
+
+[WireGuard]
+PrivateKeyFile=/etc/systemd/network/60-{{ edge_mull_interface }}.key
+RouteTable=off
+
+[WireGuardPeer]
+PublicKey={{ edge_mull_peer_key }}
+AllowedIPs={{ edge_mull_allowed_ips | join(', ') }}
+Endpoint={{ edge_mull_endpoint }}
+PersistentKeepalive={{ edge_mull_keepalive | int }}

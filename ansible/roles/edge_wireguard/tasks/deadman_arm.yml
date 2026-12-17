@@ -1,0 +1,15 @@
+---
+# Arm the dead-man switch: a transient timer that runs edge-wireguard-off
+# edge_wireguard_deadman_seconds from now, unless deadman_confirm.yml cancels it
+# after the box answers from outside. Same pattern as edge_warp's dead-man.
+
+- name: Clear a dead-man timer left by an earlier run
+  ansible.builtin.command: systemctl stop edge-wireguard-deadman.timer edge-wireguard-deadman.service
+  changed_when: false
+  failed_when: false
+
+- name: Arm the dead-man timer (edge-wireguard-off in {{ edge_wireguard_deadman_seconds }}s)
+  ansible.builtin.command: >-
+    systemd-run --unit=edge-wireguard-deadman --on-active={{ edge_wireguard_deadman_seconds | int }}
+    --timer-property=AccuracySec=1s /usr/local/sbin/edge-wireguard-off
+  changed_when: false

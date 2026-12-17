@@ -1,0 +1,38 @@
+---
+# Mullvad client tunnel (mull0). The outbound WireGuard tunnel to Mullvad that
+# replaces wg0-mullvad on mull (VM 101). Operator VPN clients and mullvad-exit
+# clients leave through this tunnel.
+
+- name: "{{ edge_mull_interface }}: private key (root:systemd-network 0640)"
+  ansible.builtin.copy:
+    content: |
+      {{ edge_mull_private_key }}
+    dest: "/etc/systemd/network/60-{{ edge_mull_interface }}.key"
+    owner: root
+    group: systemd-network
+    mode: "0640"
+  register: edge_mull_key_file
+  no_log: true
+
+- name: "{{ edge_mull_interface }}: .netdev"
+  ansible.builtin.template:
+    src: mull.netdev.j2
+    dest: "/etc/systemd/network/60-{{ edge_mull_interface }}.netdev"
+    owner: root
+    group: root
+    mode: "0644"
+  register: edge_mull_netdev
+
+- name: "{{ edge_mull_interface }}: .network"
+  ansible.builtin.template:
+    src: mull.network.j2
+    dest: "/etc/systemd/network/60-{{ edge_mull_interface }}.network"
+    owner: root
+    group: root
+    mode: "0644"
+  register: edge_mull_network
+
+- name: "{{ edge_mull_interface }}: detect changes"
+  ansible.builtin.set_fact:
+    edge_mull_changed: >-
+      {{ edge_mull_key_file.changed or edge_mull_netdev.changed or edge_mull_network.changed }}

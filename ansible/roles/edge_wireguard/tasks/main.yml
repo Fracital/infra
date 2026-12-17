@@ -1,0 +1,120 @@
+---
+# Edge WireGuard consolidation (docs/edge-wireguard-consolidation.md): operator VPN
+# (wgop), Mullvad client (mull0) and Mullvad-exit server (wgexit) on the edge.
+# Runs only where edge_wireguard_enabled is true (host_vars).
+
+- name: The WireGuard role is enabled
+  ansible.builtin.assert:
+    that: edge_wireguard_enabled | bool
+    fail_msg: >-
+      edge_wireguard_enabled is false. Set it in host_vars once the operator has
+      approved the cutover (docs/edge-wireguard-consolidation.md).
+    quiet: true
+
+- name: Required secrets are set
+  ansible.builtin.assert:
+    that:
+      - edge_wgop_private_key is defined and edge_wgop_private_key | length > 0
+      - edge_wgop_peers is defined and edge_wgop_peers | length > 0
+      - edge_mull_private_key is defined and edge_mull_private_key | length > 0
+      - edge_mull_endpoint is defined and edge_mull_endpoint | length > 0
+      - edge_mull_peer_key is defined and edge_mull_peer_key | length > 0
+      - edge_mull_address_v4 is defined and edge_mull_address_v4 | length > 0
+      - edge_wgexit_private_key is defined and edge_wgexit_private_key | length > 0
+      - edge_wgexit_peers is defined and edge_wgexit_peers | length > 0
+    fail_msg: >-
+      Missing WireGuard secrets (private keys, peers, Mullvad endpoint/key/address).
+      Set them in the gitignored secrets file (ansible/README.md "Secrets").
+    quiet: true
+  no_log: true
+
+- name: Marks and tables do not collide with WARP
+  ansible.builtin.assert:
+    that:
+      # WARP owns 0x7700/0xff00 (edge_warp_mark_base, defaults/main.yml in edge_warp).
+      # Our tables and marks must be outside that range.
+      - edge_wgop_table | int < 30464 or edge_wgop_table | int > 30719
+      - edge_mull_table | int < 30464 or edge_mull_table | int > 30719
+      - edge_mull_mark | int < 30464 or edge_mull_mark | int > 30719
+      # wgop and mull use different tables.
+      - edge_wgop_table | int != edge_mull_table | int
+      # wgop listen port differs from wgexit.
+      - edge_wgop_listen_port | int != edge_wgexit_listen_port | int
+    fail_msg: >-
+      Table/mark collision with WARP (0x7700/0xff00 = 30464..30719) or between the
+      new interfaces.
+    quiet: true
+
+- name: Install wireguard-tools (wg show, wg syncconf)
+  ansible.builtin.apt:
+    name: wireguard-tools
+    state: present
+
+- name: Install edge-wireguard-off (the dead-man switch runs it)
+  ansible.builtin.template:
+    src: edge-wireguard-off.j2
+    dest: /usr/local/sbin/edge-wireguard-off
+    owner: root
+    group: root
+    mode: "0755"
+
+# ---- operator VPN: wgop
+
+- name: Operator VPN interface ({{ edge_wgop_interface }})
+  ansible.builtin.include_tasks: wgop.yml
+
+# ---- Mullvad client tunnel: mull0
+
+- name: Mullvad client tunnel ({{ edge_mull_interface }})
+  ansible.builtin.include_tasks: mull.yml
+
+# ---- Mullvad-exit server: wgexit
+
+- name: Mullvad-exit server ({{ edge_wgexit_interface }})
+  ansible.builtin.include_tasks: wgexit.yml
+
+# ---- forwarding and masquerade
+
+- name: Forwarding and masquerade for VPN subnets
+  ansible.builtin.include_tasks: forwarding.yml
+  when: edge_wireguard_enable_forwarding | bool
+
+# ---- apply behind the dead-man switch
+
+- name: Detect changes
+  ansible.builtin.set_fact:
+    edge_wireguard_changed: >-
+      {{ edge_wgop_changed | default(false) | bool
+         or edge_mull_changed | default(false) | bool
+         or edge_wgexit_changed | default(false) | bool
+         or edge_fwd_changed | default(false) | bool }}
+
+- name: Apply changes behind the dead-man switch
+  when: edge_wireguard_changed | bool and not ansible_check_mode
+  block:
+    - name: Arm the dead-man switch ({{ edge_wireguard_deadman_seconds }}s)
+      ansible.builtin.include_tasks: deadman_arm.yml
+
+    - name: Reload networkd (applies new interfaces and routes)
+      ansible.builtin.command: networkctl reload
+
+    - name: Wait for interfaces to come up
+      ansible.builtin.command: wg show {{ item }}
+      register: edge_wg_show
+      retries: 10
+      delay: 3
+      until: edge_wg_show.rc == 0
+      loop:
+        - "{{ edge_wgop_interface }}"
+        - "{{ edge_mull_interface }}"
+        - "{{ edge_wgexit_interface }}"
+
+    - name: Show interface status
+      ansible.builtin.debug:
+        msg: "{{ item.stdout_lines }}"
+      loop: "{{ edge_wg_show.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Confirm from outside, then disarm the dead-man switch
+      ansible.builtin.include_tasks: deadman_confirm.yml

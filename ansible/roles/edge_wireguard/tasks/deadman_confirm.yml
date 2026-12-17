@@ -1,0 +1,29 @@
+---
+# Confirm the box from outside (the controller), then cancel the dead-man timer.
+# If any check fails, the play stops here and the timer tears the VPN interfaces
+# down by itself. Same pattern as edge_warp's deadman_confirm.yml.
+
+# A fresh SSH connection (the play's own connection is a multiplexed master opened
+# before the change). ansible_ssh_common_args carries the ProxyJump for a box behind NAT.
+- name: A new SSH connection still reaches the box
+  ansible.builtin.command: >-
+    ssh -o ControlMaster=no -o ControlPath=none -o BatchMode=yes -o ConnectTimeout=10
+    {{ ansible_ssh_common_args | default('') }} root@{{ ansible_host }} true
+  changed_when: false
+  delegate_to: localhost
+  become: false
+
+# public_ip: the address clients reach when ansible_host is private (the edge on divide).
+- name: HTTPS on the main address still answers from outside
+  ansible.builtin.uri:
+    url: "https://{{ public_ip | default(ansible_host) }}/"
+    validate_certs: false
+    status_code: [200, 204, 301, 302, 400, 403, 404, 421]
+    timeout: 10
+  delegate_to: localhost
+  become: false
+
+- name: Disarm the dead-man switch
+  ansible.builtin.command: systemctl stop edge-wireguard-deadman.timer
+  changed_when: false
+  failed_when: false
