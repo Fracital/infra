@@ -814,6 +814,41 @@ class TestSignalBridge(unittest.TestCase):
         self.assertTrue(found_bold, styles)
         self.assertTrue(found_mono, styles)
 
+    def test_signal_routes_matching_and_fallback(self) -> None:
+        routes = signal_bridge.parse_signal_routes("alice@example.com=+15550101111, bob@example.com=+15550102222")
+        self.assertEqual(
+            routes,
+            {"alice@example.com": "+15550101111", "bob@example.com": "+15550102222"},
+        )
+        # Exact match routes only to the mapped recipient.
+        self.assertEqual(
+            signal_bridge.resolve_signal_recipients(
+                {"rcpt_to": ["ALICE@Example.com"]}, "+15550109999", routes
+            ),
+            ["+15550101111"],
+        )
+        # Plus-addressed match routes to the base local-part recipient.
+        self.assertEqual(
+            signal_bridge.resolve_signal_recipients(
+                {"rcpt_to": ["alice+tag@example.com"]}, "+15550109999", routes
+            ),
+            ["+15550101111"],
+        )
+        # Unmapped address falls back to default recipient.
+        self.assertEqual(
+            signal_bridge.resolve_signal_recipients(
+                {"rcpt_to": ["other@example.com"]}, "+15550109999", routes
+            ),
+            ["+15550109999"],
+        )
+        # Multi-recipient mail delivers to both mapped and default recipients.
+        self.assertEqual(
+            signal_bridge.resolve_signal_recipients(
+                {"rcpt_to": ["alice@example.com", "other@example.com"]}, "+15550109999", routes
+            ),
+            ["+15550101111", "+15550109999"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

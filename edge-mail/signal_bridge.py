@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from email.utils import getaddresses, parseaddr
 import hmac
 import json
 import logging
@@ -20,7 +21,7 @@ import shutil
 import socket
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -61,6 +62,78 @@ def sanitize_filename(raw_name: str, index: int) -> str:
     return cleaned[:180]
 
 
+def parse_signal_routes(raw: str) -> dict[str, str]:
+    """Parse SIGNAL_ROUTES from JSON object or comma-separated email=recipient pairs."""
+    raw = (raw or "").strip()
+    if not raw:
+        return {}
+    routes: dict[str, str] = {}
+    if raw.startswith("{"):
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError("SIGNAL_ROUTES JSON must be an object")
+        for addr, target in parsed.items():
+            if not isinstance(addr, str) or not isinstance(target, str):
+                continue
+            key = parseaddr(addr)[1].strip().lower() or addr.strip().lower()
+            val = target.strip()
+            if key and val:
+                routes[key] = val
+        return routes
+    for item in raw.split(","):
+        item = item.strip()
+        if not item or "=" not in item:
+            continue
+        addr, target = item.split("=", 1)
+        key = parseaddr(addr)[1].strip().lower() or addr.strip().lower()
+        val = target.strip()
+        if key and val:
+            routes[key] = val
+    return routes
+
+
+def resolve_signal_recipients(
+    meta: Any,
+    default_recipient: str,
+    routes: dict[str, str],
+) -> list[str]:
+    """Resolve target Signal recipient(s) from email metadata and configured routes."""
+    if not routes:
+        return [default_recipient]
+
+    raw_addrs: list[str] = []
+    if isinstance(meta, dict):
+        rcpt_to = meta.get("rcpt_to")
+        if isinstance(rcpt_to, list):
+            for entry in rcpt_to:
+                if isinstance(entry, str) and entry.strip():
+                    addr = parseaddr(entry)[1].strip().lower() or entry.strip().lower()
+                    if addr:
+                        raw_addrs.append(addr)
+        if not raw_addrs and isinstance(meta.get("to"), str) and meta["to"].strip():
+            for _, addr in getaddresses([meta["to"]]):
+                cleaned = addr.strip().lower()
+                if cleaned:
+                    raw_addrs.append(cleaned)
+
+    if not raw_addrs:
+        return [default_recipient]
+
+    targets: list[str] = []
+    for addr in raw_addrs:
+        target = routes.get(addr)
+        if not target and "@" in addr:
+            local, domain = addr.rsplit("@", 1)
+            if "+" in local:
+                base_local = local.split("+", 1)[0]
+                target = routes.get(f"{base_local}@{domain}")
+        resolved = target or default_recipient
+        if resolved and resolved not in targets:
+            targets.append(resolved)
+
+    return targets or [default_recipient]
+
+
 @dataclass
 class BridgeConfig:
     listen_host: str = "172.16.5.217"
@@ -69,6 +142,7 @@ class BridgeConfig:
     rpc_host: str = "127.0.0.1"
     rpc_port: int = 7583
     recipient: str = ""
+    routes: dict[str, str] = field(default_factory=dict)
     attach_dir: Path = Path("/var/lib/lilxan/mail-attachments")
     rpc_timeout: float = RPC_TIMEOUT_SECONDS
 
@@ -79,6 +153,7 @@ class BridgeConfig:
         )
         token = os.environ.get("SIGNAL_BRIDGE_TOKEN", "").strip()
         recipient = os.environ.get("SIGNAL_RECIPIENT", "").strip()
+        routes = parse_signal_routes(os.environ.get("SIGNAL_ROUTES", ""))
         if not token:
             raise ValueError("SIGNAL_BRIDGE_TOKEN is required")
         if not recipient:
@@ -90,6 +165,7 @@ class BridgeConfig:
             rpc_host=os.environ.get("SIGNAL_RPC_HOST", "127.0.0.1").strip(),
             rpc_port=int(os.environ.get("SIGNAL_RPC_PORT", "7583")),
             recipient=recipient,
+            routes=routes,
             attach_dir=Path(
                 os.environ.get("SIGNAL_ATTACH_DIR", "/var/lib/lilxan/mail-attachments")
             ),
@@ -438,25 +514,38 @@ class _BridgeHandler(BaseHTTPRequestHandler):
 
             if response_status == HTTPStatus.OK:
                 plain_message, text_styles = markdown_to_signal(message)
-                rpc_resp = send_signal_rpc(
-                    cfg.rpc_host,
-                    cfg.rpc_port,
+                target_recipients = resolve_signal_recipients(
+                    payload.get("meta"),
                     cfg.recipient,
-                    plain_message,
-                    staged_paths,
-                    timeout=cfg.rpc_timeout,
-                    text_styles=text_styles,
+                    cfg.routes,
                 )
-                if "error" in rpc_resp and rpc_resp["error"] is not None:
-                    LOG.error("signal-cli RPC error: %s", rpc_resp["error"])
-                    response_status = HTTPStatus.BAD_GATEWAY
-                    response_body = {"ok": False, "error": rpc_resp["error"]}
-                elif rpc_resp.get("result") is None:
-                    response_status = HTTPStatus.BAD_GATEWAY
-                    response_body = {"ok": False, "error": "Signal send was not confirmed"}
-                else:
-                    response_status = HTTPStatus.OK
-                    response_body = {"ok": True, "result": rpc_resp.get("result")}
+                results: list[Any] = []
+                for target_recipient in target_recipients:
+                    rpc_resp = send_signal_rpc(
+                        cfg.rpc_host,
+                        cfg.rpc_port,
+                        target_recipient,
+                        plain_message,
+                        staged_paths,
+                        timeout=cfg.rpc_timeout,
+                        text_styles=text_styles,
+                    )
+                    if "error" in rpc_resp and rpc_resp["error"] is not None:
+                        LOG.error("signal-cli RPC error for %s: %s", target_recipient, rpc_resp["error"])
+                        response_status = HTTPStatus.BAD_GATEWAY
+                        response_body = {"ok": False, "error": rpc_resp["error"]}
+                        break
+                    if rpc_resp.get("result") is None:
+                        response_status = HTTPStatus.BAD_GATEWAY
+                        response_body = {"ok": False, "error": "Signal send was not confirmed"}
+                        break
+                    results.append(rpc_resp.get("result"))
+                if response_status == HTTPStatus.OK:
+                    response_body = {
+                        "ok": True,
+                        "result": results[0] if len(results) == 1 else results,
+                        "recipients": target_recipients,
+                    }
         except Exception as exc:
             LOG.exception("Delivery failed: %s", exc)
             response_status = HTTPStatus.BAD_GATEWAY
