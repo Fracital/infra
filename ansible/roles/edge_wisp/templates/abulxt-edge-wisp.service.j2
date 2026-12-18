@@ -74,7 +74,7 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 {% if holywisp_edge_layout | bool %}
-ReadWritePaths={{ edge_wisp_dir }}/data {{ holywisp_log_dir }} {{ holywisp_cache_dir }} {{ holywisp_vendor_dir }} -/var/lib/fg-api -/var/lib/poppytroppy -/var/lib/vaultwarden/data
+ReadWritePaths={{ edge_wisp_dir }}/data {{ holywisp_log_dir }} {{ holywisp_cache_dir }} /var/lib/holywisp {{ holywisp_vendor_dir }} -/var/lib/fg-api -/var/lib/poppytroppy -/var/lib/vaultwarden/data
 {% else %}
 ReadWritePaths={{ edge_wisp_dir }}/data
 {% endif %}

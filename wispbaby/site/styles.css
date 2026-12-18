@@ -896,9 +896,6 @@ body[data-mode='gcore'] .node-oca {
 	stroke-linejoin: round;
 	stroke-linecap: round;
 }
-.chart-bands {
-	will-change: transform;
-}
 .chart-cross {
 	stroke: var(--muted);
 	stroke-width: 1;

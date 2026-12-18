@@ -13,6 +13,23 @@
     state: link
     force: true
 
+- name: Ensure /var/www/wispbaby source directory exists
+  ansible.builtin.file:
+    path: /var/www/wispbaby
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Sync wisp.baby frontend sources (wispbaby/site/) to /var/www/wispbaby
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../wispbaby/site/"
+    dest: /var/www/wispbaby/
+    owner: root
+    group: root
+    mode: "0644"
+    directory_mode: "0755"
+
 - name: Build minified and content-hashed wisp.baby frontend with holyWisp
   ansible.builtin.shell:
     cmd: |
