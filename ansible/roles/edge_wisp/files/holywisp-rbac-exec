@@ -642,6 +642,54 @@ def ensure_unix_principal_user(unix_user: str):
     subprocess.run(["usermod", "-aG", "holywisp-rbac", unix_user], check=True, capture_output=True, text=True)
 
 
+def normalize_pubkey_blob(pubkey_line: str) -> str:
+    parts = str(pubkey_line or "").strip().split()
+    if len(parts) < 2:
+        return ""
+    return f"{parts[0]} {parts[1]}"
+
+
+def read_ssh_user_auth_pubkey() -> str | None:
+    auth_file = (os.environ.get("SSH_USER_AUTH") or "").strip()
+    if not auth_file:
+        return None
+    p = Path(auth_file)
+    if not p.is_file():
+        return None
+    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        s = line.strip()
+        if not s or not s.startswith("publickey "):
+            continue
+        blob = normalize_pubkey_blob(s[len("publickey ") :])
+        if blob:
+            return blob
+    return None
+
+
+def find_principal_by_pubkey(norm_blob: str, policy: dict):
+    if not norm_blob:
+        return None, None, None
+    for pname, pcfg in (policy.get("principals") or {}).items():
+        if not pcfg.get("enabled", True):
+            continue
+        for k in pcfg.get("keys") or []:
+            if normalize_pubkey_blob(k.get("pubkey", "")) == norm_blob:
+                return pname, pcfg, k.get("id")
+    return None, None, None
+
+
+def assert_unique_pubkey(pubkey_line: str, owner_principal: str, policy: dict):
+    blob = normalize_pubkey_blob(pubkey_line)
+    if not blob:
+        raise ValueError("Invalid SSH public key")
+    for pname, pcfg in (policy.get("principals") or {}).items():
+        if pname == owner_principal:
+            continue
+        for k in pcfg.get("keys") or []:
+            if normalize_pubkey_blob(k.get("pubkey", "")) == blob:
+                raise ValueError(f"SSH public key is already assigned to principal '{pname}'")
+
+
 def write_authorized_keys_for_principal(principal_name: str, principal_cfg: dict, auth_dir: Path = AUTH_KEYS_DIR):
     unix_user = principal_cfg["unix_user"]
     key_file = auth_dir / unix_user
@@ -661,17 +709,37 @@ def write_authorized_keys_for_principal(principal_name: str, principal_cfg: dict
     atomic_write(key_file, content, mode=0o644)
 
 
+def write_unified_holywisp_keys(policy: dict, auth_dir: Path = AUTH_KEYS_DIR):
+    lines = []
+    seen_blobs = set()
+    for pname, pcfg in sorted((policy.get("principals") or {}).items()):
+        if not pcfg.get("enabled", True):
+            continue
+        for k in pcfg.get("keys") or []:
+            pub = k.get("pubkey", "").strip()
+            blob = normalize_pubkey_blob(pub)
+            if not blob or blob in seen_blobs:
+                continue
+            seen_blobs.add(blob)
+            kid = k.get("id") or "k"
+            cmd = f"/usr/bin/sudo -n {RBAC_EXEC_BIN} --principal {pname} --key-id {kid}"
+            lines.append(
+                f'command="{cmd}",restrict,no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty {pub}'
+            )
+    content = ("\n".join(lines) + "\n") if lines else ""
+    atomic_write(auth_dir / "holywisp", content, mode=0o644)
+
+
 def sync_all_authorized_keys(policy: dict, auth_dir: Path = AUTH_KEYS_DIR):
-    if os.geteuid() != 0:
+    if os.geteuid() != 0 and auth_dir == AUTH_KEYS_DIR:
         return
     auth_dir.mkdir(parents=True, exist_ok=True)
-    active_users = set()
     for pname, pcfg in (policy.get("principals") or {}).items():
         unix_user = pcfg.get("unix_user") or f"deploy-{pname}"
         pcfg["unix_user"] = unix_user
         ensure_unix_principal_user(unix_user)
         write_authorized_keys_for_principal(pname, pcfg, auth_dir=auth_dir)
-        active_users.add(unix_user)
+    write_unified_holywisp_keys(policy, auth_dir=auth_dir)
 
 
 def resolve_caller_context(requested_principal: str | None, policy: dict):
@@ -680,6 +748,19 @@ def resolve_caller_context(requested_principal: str | None, policy: dict):
         raise PermissionError("holywisp-rbac-exec must execute as root")
 
     sudo_user = os.environ.get("SUDO_USER") or ""
+    if sudo_user == "holywisp":
+        auth_blob = read_ssh_user_auth_pubkey()
+        if not auth_blob:
+            raise PermissionError("Unified SSH user requires SSH_USER_AUTH (ExposeAuthInfo yes)")
+        matched_name, matched_cfg, _ = find_principal_by_pubkey(auth_blob, policy)
+        if not matched_name or not matched_cfg:
+            raise PermissionError("Authenticated SSH public key does not match any enabled principal")
+        if requested_principal and requested_principal != matched_name:
+            raise PermissionError(
+                f"Authenticated key belongs to '{matched_name}', refusing '--principal {requested_principal}'"
+            )
+        return matched_name, matched_cfg
+
     if sudo_user and sudo_user != "root":
         if not requested_principal or requested_principal == "root":
             raise PermissionError("Non-root sudo callers must specify a tenant principal")
@@ -688,6 +769,11 @@ def resolve_caller_context(requested_principal: str | None, policy: dict):
             raise PermissionError(f"Principal '{requested_principal}' is disabled or unknown")
         if pcfg.get("unix_user") != sudo_user:
             raise PermissionError(f"SUDO_USER '{sudo_user}' does not match principal '{requested_principal}'")
+        auth_blob = read_ssh_user_auth_pubkey()
+        if auth_blob:
+            matched_name, _, _ = find_principal_by_pubkey(auth_blob, policy)
+            if matched_name != requested_principal:
+                raise PermissionError(f"Authenticated key does not match principal '{requested_principal}'")
         return requested_principal, pcfg
 
     if not requested_principal or requested_principal == "root":
@@ -1046,8 +1132,9 @@ def handle_rpc(
             pub = str(params["pubkey"]).strip()
             if not SSH_PUBKEY_RE.match(pub):
                 raise ValueError("Invalid SSH public key format")
+            assert_unique_pubkey(pub, target, policy)
             kid = f"k{len(keys) + 1}"
-            if not any(k["pubkey"] == pub for k in keys):
+            if not any(normalize_pubkey_blob(k["pubkey"]) == normalize_pubkey_blob(pub) for k in keys):
                 keys.append({"id": kid, "pubkey": pub, "added_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "added_by": caller_name})
 
         new_cfg = {
@@ -1067,9 +1154,10 @@ def handle_rpc(
         }
         policy.setdefault("principals", {})[target] = new_cfg
         save_policy(policy, policy_path=policy_path)
-        if not dry_env:
+        if not dry_env or auth_dir != AUTH_KEYS_DIR:
             ensure_unix_principal_user(unix_user)
             write_authorized_keys_for_principal(target, new_cfg, auth_dir=auth_dir)
+            write_unified_holywisp_keys(policy, auth_dir=auth_dir)
         return {"ok": True, "principal": sanitize_principal_view(target, new_cfg)}, target
 
     if action == "user.revoke":
@@ -1083,10 +1171,11 @@ def handle_rpc(
             raise PermissionError(f"Cannot revoke principal '{target}' created by '{existing.get('created_by')}'")
         del policy["principals"][target]
         save_policy(policy, policy_path=policy_path)
-        if not dry_env:
+        if not dry_env or auth_dir != AUTH_KEYS_DIR:
             kf = auth_dir / existing.get("unix_user", f"deploy-{target}")
             if kf.exists():
                 kf.unlink()
+            write_unified_holywisp_keys(policy, auth_dir=auth_dir)
         return {"ok": True, "revoked": target}, target
 
     if action == "key.add":
@@ -1101,6 +1190,7 @@ def handle_rpc(
         pub = str(params.get("pubkey") or "").strip()
         if not SSH_PUBKEY_RE.match(pub):
             raise ValueError("Invalid SSH public key format")
+        assert_unique_pubkey(pub, target, policy)
         keys = pcfg.setdefault("keys", [])
         kid = str(params.get("keyId") or f"k{int(time.time())}").strip()
         if not re.match(r"^[a-zA-Z0-9._-]{1,32}$", kid):
@@ -1109,8 +1199,9 @@ def handle_rpc(
         keys.append({"id": kid, "pubkey": pub, "added_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "added_by": caller_name})
         pcfg["keys"] = keys
         save_policy(policy, policy_path=policy_path)
-        if not dry_env:
+        if not dry_env or auth_dir != AUTH_KEYS_DIR:
             write_authorized_keys_for_principal(target, pcfg, auth_dir=auth_dir)
+            write_unified_holywisp_keys(policy, auth_dir=auth_dir)
         return {"ok": True, "principal": target, "keyId": kid}, target
 
     if action == "key.remove":
@@ -1128,8 +1219,9 @@ def handle_rpc(
         if len(pcfg["keys"]) == before:
             return {"ok": False, "principal": target, "error": f"Key '{kid}' not found"}, target
         save_policy(policy, policy_path=policy_path)
-        if not dry_env:
+        if not dry_env or auth_dir != AUTH_KEYS_DIR:
             write_authorized_keys_for_principal(target, pcfg, auth_dir=auth_dir)
+            write_unified_holywisp_keys(policy, auth_dir=auth_dir)
         return {"ok": True, "principal": target, "removedKeyId": kid}, target
 
     raise ValueError(f"Unknown RBAC action '{action}'")
@@ -1146,16 +1238,21 @@ def sync_seed_file(seed_file: Path, policy_path: Path = POLICY_PATH, auth_dir: P
 
     for pname, scfg in (seed_data.get("principals") or {}).items():
         existing = principals.get(pname) or {}
-        existing_keys = {k["pubkey"]: k for k in (existing.get("keys") or []) if k.get("pubkey")}
+        existing_keys = {normalize_pubkey_blob(k["pubkey"]): k for k in (existing.get("keys") or []) if k.get("pubkey")}
         seed_keys = scfg.get("keys") or []
         merged_keys = []
-        seen_pubs = set()
+        seen_blobs = set()
         for sk in seed_keys:
             pub = sk["pubkey"].strip()
-            seen_pubs.add(pub)
-            merged_keys.append(sk)
-        for pub, ek in existing_keys.items():
-            if pub not in seen_pubs:
+            blob = normalize_pubkey_blob(pub)
+            assert_unique_pubkey(pub, pname, policy)
+            if blob not in seen_blobs:
+                seen_blobs.add(blob)
+                merged_keys.append(sk)
+        for blob, ek in existing_keys.items():
+            if blob not in seen_blobs:
+                assert_unique_pubkey(ek["pubkey"], pname, policy)
+                seen_blobs.add(blob)
                 merged_keys.append(ek)
 
         merged = dict(scfg)

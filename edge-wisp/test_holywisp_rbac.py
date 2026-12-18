@@ -212,7 +212,7 @@ class TestHolywispRbac(unittest.TestCase):
                 },
             )
 
-        # Grant a delegated sub-user strictly within rhw scope.
+        # Grant a delegated sub-user strictly within rhw scope (with a distinct key).
         granted = self._call(
             "rhw",
             "user.grant",
@@ -222,11 +222,28 @@ class TestHolywispRbac(unittest.TestCase):
                 "sites": ["rhw-api"],
                 "allowedUpstreams": ["172.16.5.223"],
                 "allowedDomains": ["api.splashcustom.org"],
-                "pubkey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDhvLq2hseG5Dnlwmg9zri4xDpkZySgP3N/VBDfycEA/ rhw-dev",
+                "pubkey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJMockRhwDevKeyNotUsedElsewhereForTesting12 rhw-dev",
             },
         )
         self.assertTrue(granted["ok"])
         self.assertEqual(granted["principal"]["unixUser"], "deploy-rhw-dev")
+        unified = (self.auth_dir / "holywisp").read_text(encoding="utf-8")
+        self.assertIn("--principal rhw-dev", unified)
+
+        # Duplicate key owned by carbon must be rejected.
+        with self.assertRaises(ValueError):
+            self._call(
+                "rhw",
+                "user.grant",
+                {
+                    "principal": "rhw-dup",
+                    "role": "tenant",
+                    "sites": ["rhw-api"],
+                    "allowedUpstreams": ["172.16.5.223"],
+                    "allowedDomains": ["api.splashcustom.org"],
+                    "pubkey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDhvLq2hseG5Dnlwmg9zri4xDpkZySgP3N/VBDfycEA/ carbon@achroma",
+                },
+            )
 
         # Cannot escalate role or omit prefix.
         with self.assertRaises(PermissionError):
@@ -252,10 +269,51 @@ class TestHolywispRbac(unittest.TestCase):
 
         revoked = self._call("rhw", "user.revoke", {"principal": "rhw-dev"})
         self.assertTrue(revoked["ok"])
+        unified_after = (self.auth_dir / "holywisp").read_text(encoding="utf-8")
+        self.assertNotIn("--principal rhw-dev", unified_after)
 
         deleted = self._call("rhw", "site.delete", {"site": "rhw-api"})
         self.assertTrue(deleted["ok"])
         self.assertFalse((self.conf_dir / "sites-available" / "rhw-api.conf").exists())
+
+    def test_unified_holywisp_user_auth_resolution(self):
+        prev_test = os.environ.get("HOLYWISP_RBAC_ALLOW_NONROOT_TEST")
+        prev_sudo = os.environ.get("SUDO_USER")
+        prev_auth = os.environ.get("SSH_USER_AUTH")
+        auth_file = Path(self.td.name) / "ssh_user_auth"
+        auth_file.write_text(
+            "publickey ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDhvLq2hseG5Dnlwmg9zri4xDpkZySgP3N/VBDfycEA/\n",
+            encoding="utf-8",
+        )
+        os.environ["HOLYWISP_RBAC_ALLOW_NONROOT_TEST"] = "1"
+        os.environ["SUDO_USER"] = "holywisp"
+        try:
+            # Missing SSH_USER_AUTH fails closed.
+            os.environ.pop("SSH_USER_AUTH", None)
+            with self.assertRaises(PermissionError):
+                rbac.resolve_caller_context(None, self.policy)
+
+            os.environ["SSH_USER_AUTH"] = str(auth_file)
+            pname, pcfg = rbac.resolve_caller_context(None, self.policy)
+            self.assertEqual(pname, "carbon")
+            self.assertEqual(pcfg["role"], "tenant")
+
+            # Spoofing requested_principal against authenticated key is refused.
+            with self.assertRaises(PermissionError):
+                rbac.resolve_caller_context("rhw", self.policy)
+        finally:
+            if prev_test is None:
+                os.environ.pop("HOLYWISP_RBAC_ALLOW_NONROOT_TEST", None)
+            else:
+                os.environ["HOLYWISP_RBAC_ALLOW_NONROOT_TEST"] = prev_test
+            if prev_sudo is None:
+                os.environ.pop("SUDO_USER", None)
+            else:
+                os.environ["SUDO_USER"] = prev_sudo
+            if prev_auth is None:
+                os.environ.pop("SSH_USER_AUTH", None)
+            else:
+                os.environ["SSH_USER_AUTH"] = prev_auth
 
     def test_sudo_user_anti_spoofing(self):
         prev_test = os.environ.get("HOLYWISP_RBAC_ALLOW_NONROOT_TEST")

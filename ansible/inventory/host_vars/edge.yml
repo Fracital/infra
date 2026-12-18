@@ -423,5 +423,7 @@ holywisp_rbac_seed_principals:
       - key.add
       - key.remove
     keys:
+      - id: personal
+        pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDtf/5rpdVQoIvPyQ1P/wGc0QVk75JE+FcrQ4o7BRVmm carbon-personal"
       - id: primary
         pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDhvLq2hseG5Dnlwmg9zri4xDpkZySgP3N/VBDfycEA/ carbon@achroma"

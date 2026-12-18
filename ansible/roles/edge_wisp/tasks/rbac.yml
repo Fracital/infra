@@ -22,11 +22,21 @@
     name: sudo
     state: present
 
+- name: Ensure unified holywisp SSH auto-identification user exists
+  ansible.builtin.user:
+    name: holywisp
+    system: true
+    shell: /bin/sh
+    create_home: false
+    groups:
+      - holywisp-rbac
+    append: true
+
 - name: Configure passwordless sudo rule for holywisp-rbac principals
   ansible.builtin.copy:
     dest: /etc/sudoers.d/holywisp-rbac
     content: |
-      Defaults:%holywisp-rbac env_keep += "SSH_ORIGINAL_COMMAND SSH_CONNECTION SSH_CLIENT"
+      Defaults:%holywisp-rbac env_keep += "SSH_ORIGINAL_COMMAND SSH_CONNECTION SSH_CLIENT SSH_USER_AUTH"
       %holywisp-rbac ALL=(root) NOPASSWD: /usr/local/sbin/holywisp-rbac-exec *
     owner: root
     group: root
@@ -47,6 +57,7 @@
     content: |
       Match Group holywisp-rbac
           AuthorizedKeysFile /etc/ssh/authorized_keys.d/%u
+          ExposeAuthInfo yes
           AllowTcpForwarding no
           X11Forwarding no
           AllowAgentForwarding no
