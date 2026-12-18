@@ -72,41 +72,34 @@ Ansible reaches the guests with `ProxyJump root@91.199.82.174` (`group_vars/divi
 ## Guest tags
 
 Every guest's Proxmox tags follow one rainbow order (`tag-style: shape=full,ordering=config` in
-`/etc/pve/datacenter.cfg`), updated 2026-12-15 across all 15 guests on `divide`:
+`/etc/pve/datacenter.cfg`), updated 2026-12-18 across all 8 live guests on `divide`:
 
-1. **Primary project/function tag** (tag 1 on each guest): steps through a 15-stop RGB rainbow
-   from top (`100`) to bottom (`9000`) in the Proxmox tree (`#ff1744` crimson red through orange,
-   yellow, lime, emerald, mint, cyan, sky blue, cobalt, indigo, violet, purple, magenta, to `#ff4081`
-   rose pink).
-2. **Secondary role or service tags**: `eli-gift`, `mullvad`, `wireguard`, `origin`, `ci`, `deploy`,
-   `dev`, `xrdp`, `postgres`, `redis`, `game`, `app`, `debian`.
+1. **Primary project/function tag** (tag 1 on each guest): steps through an 8-stop RGB rainbow
+   from top (`201`) to bottom (`224`) in the Proxmox tree (`#ff1744` crimson red through orange,
+   yellow, emerald, cyan, cobalt blue, purple, to `#ff0080` hot pink).
+2. **Secondary role or service tags**: `wireguard`, `ci`, `deploy`, `origin`, `dev`, `xrdp`,
+   `postgres`, `redis`, `app`.
 3. **Traffic tags**: `in-edge` (served through the edge), `in-dnat` (port forward on `divide`),
-   `in-tunnel` (`cloudflared` tunnel), `out-mullvad` (egress through `mull`), `out-warp` (egress
+   `in-tunnel` (`cloudflared` tunnel), `out-mullvad` (egress through `mull0`), `out-warp` (egress
    through edge WARP tunnels).
 
-| Guest                     | Primary hex | Tags                                        |
-| ------------------------- | ----------- | ------------------------------------------- |
-| vault (CT 100)            | `#ff1744`   | `secrets` `eli-gift` `in-edge`              |
-| mull (VM 101)             | `#ff5722`   | `egress` `mullvad` `in-dnat`                |
-| chat (CT 106)             | `#ff8f00`   | `estro` `in-edge` `out-mullvad`             |
-| kru (CT 120)              | `#ffd600`   | `krunk` `origin` `in-edge` `in-dnat`        |
-| wg (CT 200)               | `#aeea00`   | `vpn` `wireguard` `in-dnat`                 |
-| edge (CT 201)             | `#00e676`   | `holywisp` `in-dnat` `in-tunnel` `out-warp` |
-| ci (CT 208)               | `#00e5a0`   | `runners` `ci` `deploy`                     |
-| amph (CT 213)             | `#00e5ff`   | `abulxt` `origin` `in-edge` `out-mullvad`   |
-| terp (CT 216)             | `#00b0ff`   | `fracital` `origin` `in-edge` `in-dnat`     |
-| devbox (CT 218)           | `#2979ff`   | `devbox` `dev` `xrdp`                       |
-| db (CT 219)               | `#536dfe`   | `database` `postgres` `redis`               |
-| kewl (CT 221)             | `#7c4dff`   | `kewl` `game` `in-tunnel`                   |
-| snootbox (CT 222)         | `#aa00ff`   | `snootbox` `dev` `xrdp`                     |
-| splash (CT 223)           | `#f50057`   | `splash` `app` `in-edge`                    |
-| achroma (CT 224)          | `#d500f9`   | `achroma` `app` `in-edge`                   |
-| debian-template (VM 9000) | `#ff4081`   | `template` `debian`                         |
+| Guest             | Primary hex | Tags                                                                  |
+| ----------------- | ----------- | --------------------------------------------------------------------- |
+| edge (CT 201)     | `#ff1744`   | `holywisp` `wireguard` `in-dnat` `in-tunnel` `out-mullvad` `out-warp` |
+| ci (CT 208)       | `#ff6d00`   | `runners` `ci` `deploy`                                               |
+| amph (CT 213)     | `#ffd600`   | `abulxt` `origin` `in-edge` `out-mullvad`                             |
+| devbox (CT 218)   | `#00e676`   | `devbox` `dev` `xrdp`                                                 |
+| db (CT 219)       | `#00e5ff`   | `database` `postgres` `redis`                                         |
+| snootbox (CT 222) | `#2979ff`   | `snootbox` `dev` `xrdp`                                               |
+| splash (CT 223)   | `#aa00ff`   | `splash` `app` `in-edge`                                              |
+| achroma (CT 224)  | `#ff0080`   | `achroma` `app` `in-edge`                                             |
 
-Checked against `divide` on 2026-12-15 (`pvesh get /cluster/resources --type vm`): all 15 guests
-carry tags defined in `/etc/pve/datacenter.cfg`. Removed retired guests from this table (`eagler`,
-`guca`, `mac`, `bs`, `kn`, `holy`, `fg`, and `ubuntu-template`), along with the legacy `gateway` and
-`desktop` color entries.
+Checked against `divide` on 2026-12-18 (`pvesh get /cluster/resources --type vm`): all 8 live
+guests carry tags defined in `/etc/pve/datacenter.cfg` (22 unique tags, zero missing and zero
+unused color entries). Added `wireguard` and `out-mullvad` to `edge` (CT 201) after the WireGuard
+and Mullvad consolidation. Removed destroyed guests from this table (`vault`, `mull`, `chat`,
+`kru`, `wg`, `terp`, `kewl`, and `debian-template`) along with their retired color entries.
+Backup of the previous config sits at `divide:/root/datacenter.cfg.bak-20261218`.
 
 ## Cleanup (2026-11-22)
 
