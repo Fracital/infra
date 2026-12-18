@@ -41,6 +41,48 @@ From={{ edge_wgexit_subnet }}
 Table={{ edge_mull_table | int }}
 Priority={{ edge_mull_table | int + 1 }}
 
+# Keep LAN and VPN subnets out of table {{ edge_mull_table }} when forwarding for LAN guests.
+[RoutingPolicyRule]
+IncomingInterface=eth0
+From=172.16.5.0/24
+To=172.16.5.0/24
+Table=main
+Priority=98
+
+[RoutingPolicyRule]
+IncomingInterface=eth0
+From=172.16.5.0/24
+To={{ edge_wgexit_subnet }}
+Table=main
+Priority=98
+
+[RoutingPolicyRule]
+IncomingInterface=eth0
+From=172.16.5.0/24
+To={{ edge_wgop_subnet }}
+Table=main
+Priority=98
+
+# Mullvad internal prefixes (DNS 10.64.0.1 / 100.64.0.3, SOCKS5 10.124/16) always use Mullvad,
+# including from edge itself. Priority 97 avoids colliding with wgop.network's priority 99 rules.
+{% for prefix in edge_wgop_mullvad_prefixes %}
+[RoutingPolicyRule]
+From=0.0.0.0/0
+To={{ prefix }}
+Table={{ edge_mull_table | int }}
+Priority={{ edge_wgop_table | int - 3 }}
+
+{% endfor %}
+
+# Any VM/CT on 172.16.5.0/24 forwarding traffic through edge (either selective routes or
+# full default gateway via 172.16.5.10) leaves through Mullvad. IncomingInterface=eth0 ensures
+# edge's own outbound traffic (holyWisp, WARP, WireGuard outer packets) stays on main.
+[RoutingPolicyRule]
+IncomingInterface=eth0
+From=172.16.5.0/24
+Table={{ edge_mull_table | int }}
+Priority={{ edge_wgop_table | int }}
+
 # Operator VPN clients reaching Mullvad prefixes: wgop.network sends them to
 # table {{ edge_mull_table }} via ip rules (from {{ edge_wgop_subnet }} to <prefix>),
 # where the default route above takes them into {{ edge_mull_interface }}. The outer

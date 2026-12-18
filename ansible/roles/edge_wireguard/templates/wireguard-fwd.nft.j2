@@ -18,6 +18,7 @@ add rule inet filter forward iifname "{{ edge_wgexit_interface }}" accept
 add rule inet filter forward oifname "{{ edge_wgexit_interface }}" ct state established,related accept
 add rule inet filter forward iifname "{{ edge_mull_interface }}" ct state established,related accept
 add rule inet filter forward oifname "{{ edge_mull_interface }}" accept
+add rule inet filter forward oifname "{{ edge_mull_interface }}" tcp flags syn tcp option maxseg size set rt mtu
 
 # NAT table: masquerade VPN client subnets leaving via eth0 (to the LAN) and
 # via {{ edge_mull_interface }} (to Mullvad).
@@ -32,5 +33,7 @@ table ip edge_wireguard_nat {
 		ip saddr {{ edge_wgop_subnet }} oifname "{{ edge_mull_interface }}" masquerade
 		# Exit clients leaving to Mullvad.
 		ip saddr {{ edge_wgexit_subnet }} oifname "{{ edge_mull_interface }}" masquerade
+		# LAN guests (such as amph) leaving to Mullvad.
+		ip saddr 172.16.5.0/24 oifname "{{ edge_mull_interface }}" masquerade
 	}
 }
