@@ -14,6 +14,12 @@ server {
         preset astro;
     }
 
+    wisp /wisp/ {
+        protocols v1 v2 webtransport websocket;
+        x_real_ip on;
+        egress public_only;
+    }
+
     # Exact SPA / Astro file routes
     location = / {
         add_header Cache-Control "no-cache, no-store, must-revalidate" always;
@@ -25,11 +31,11 @@ server {
     }
 
     location ^~ /_astro/ {
-        add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
     }
 
     location ^~ /native/v/ {
-        add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
     }
 
     location ^~ /native/ {
@@ -41,11 +47,15 @@ server {
     }
 
     location ^~ /app-bundles/ {
-        add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
     }
 
     location ^~ /vibedos-states/ {
         add_header Cache-Control "public, max-age=0, must-revalidate" always;
+    }
+
+    location ^~ /vibedos-wasm/v/ {
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
     }
 
     location ^~ /vibedos-wasm/ {
