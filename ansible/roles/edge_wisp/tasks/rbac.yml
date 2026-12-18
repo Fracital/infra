@@ -17,6 +17,11 @@
     group: root
     mode: "0755"
 
+- name: Ensure sudo package is installed for RBAC gate escalation
+  ansible.builtin.apt:
+    name: sudo
+    state: present
+
 - name: Configure passwordless sudo rule for holywisp-rbac principals
   ansible.builtin.copy:
     dest: /etc/sudoers.d/holywisp-rbac
