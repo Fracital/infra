@@ -60,6 +60,16 @@
     - "{{ holywisp_vendor_dir }}"
     - "{{ holywisp_run_dir }}"
 
+# State files under /var/lib/holywisp (e.g. wispbaby-history.bin) must stay owned by the
+# service user so holyWisp can read and update them after privilege drop.
+- name: Ensure /var/lib/holywisp contents are owned by {{ edge_wisp_user }}
+  ansible.builtin.file:
+    path: /var/lib/holywisp
+    state: directory
+    owner: "{{ edge_wisp_user }}"
+    group: "{{ edge_wisp_user }}"
+    recurse: true
+
 - name: Ensure terp.db resolves in /etc/hosts
   ansible.builtin.lineinfile:
     path: /etc/hosts
