@@ -315,6 +315,80 @@ class TestHolywispRbac(unittest.TestCase):
             else:
                 os.environ["SSH_USER_AUTH"] = prev_auth
 
+    def test_domain_ownership_workflow_and_isolation(self):
+        # Promote rhw to test full domain ownership + transfer + cross-tenant isolation
+        added = self._call(
+            "rhw",
+            "domain.add",
+            {"domain": "mynew.rhwapp.org", "site": "splash"},
+        )
+        self.assertTrue(added["ok"])
+        self.assertEqual(added["owner"], "rhw")
+
+        # Register a BYOD domain owned by rhw
+        byod_added = self._call(
+            "rhw",
+            "domain.add",
+            {"domain": "custom-byod.rhwapp.org", "site": "splash", "byod": True},
+        )
+        self.assertTrue(byod_added["ok"])
+        self.assertEqual(byod_added["mode"], "byod")
+
+        # List shows owned domains
+        dlist = self._call("rhw", "domain.list")
+        self.assertTrue(dlist["ok"])
+        names = {r["domain"] for r in dlist["domains"]}
+        self.assertIn("mynew.rhwapp.org", names)
+        self.assertIn("custom-byod.rhwapp.org", names)
+
+        # Carbon CANNOT claim or remove rhw's domain or core protected domains
+        with self.assertRaises(PermissionError):
+            self._call("carbon", "domain.add", {"domain": "mynew.rhwapp.org", "site": "achroma"})
+        with self.assertRaises(PermissionError):
+            self._call("carbon", "domain.remove", {"domain": "mynew.rhwapp.org", "site": "splash"})
+        with self.assertRaises(PermissionError):
+            self._call("carbon", "domain.add", {"domain": "fracit.al", "site": "achroma"})
+
+        # Carbon switches backend port within 172.16.5.224 (allowed) and fails outside (denied)
+        sw_ok = self._call(
+            "carbon",
+            "domain.switch",
+            {"domain": "achromaon.top", "site": "achroma", "proxyPass": "http://172.16.5.224:9090"},
+        )
+        self.assertTrue(sw_ok["ok"])
+        with self.assertRaises(ValueError):
+            self._call(
+                "carbon",
+                "domain.switch",
+                {"domain": "achromaon.top", "site": "achroma", "proxyPass": "http://172.16.5.3:9080"},
+            )
+
+        # Domain verify returns ownership metadata
+        ver = self._call("rhw", "domain.verify", {"domain": "mynew.rhwapp.org"})
+        self.assertTrue(ver["ok"])
+        self.assertEqual(ver["owner"], "rhw")
+
+        # Transfer domain to delegated sub-user and remove
+        self._call(
+            "rhw",
+            "user.grant",
+            {
+                "principal": "rhw-domuser",
+                "role": "tenant",
+                "sites": ["splash"],
+                "allowedUpstreams": ["172.16.5.223"],
+                "allowedDomains": ["mynew.rhwapp.org"],
+                "pubkey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJMockRhwDomUserKeyOnlyForUnitTest1234567 rhw-domuser",
+            },
+        )
+        tr = self._call("rhw", "domain.transfer", {"domain": "mynew.rhwapp.org", "toPrincipal": "rhw-domuser"})
+        self.assertTrue(tr["ok"])
+        self.assertEqual(tr["owner"], "rhw-domuser")
+
+        rm = self._call("rhw", "domain.remove", {"domain": "mynew.rhwapp.org", "site": "splash"})
+        self.assertTrue(rm["ok"])
+        self.assertNotIn("mynew.rhwapp.org", self.policy["domains"])
+
     def test_sudo_user_anti_spoofing(self):
         prev_test = os.environ.get("HOLYWISP_RBAC_ALLOW_NONROOT_TEST")
         prev_sudo = os.environ.get("SUDO_USER")

@@ -15,12 +15,27 @@ import posixpath
 import pwd
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlparse
+
+EDGE_PUBLIC_IP = os.environ.get("HOLYWISP_EDGE_PUBLIC_IP", "91.199.82.174")
+BYOD_CNAME_TARGETS = {
+    "byod.achromaon.top",
+    "achromaon.top",
+    "byod.splash.best",
+    "splash.best",
+    "byod.fracit.al",
+    "fracit.al",
+    "byod.holyunb.locker",
+    "holyunb.locker",
+    "byod.abstracteducation.loan",
+    "abstracteducation.loan",
+}
 
 POLICY_PATH = Path(os.environ.get("HOLYWISP_RBAC_POLICY", "/etc/holywisp/rbac.json"))
 CONF_DIR = Path(os.environ.get("HOLYWISP_CONF_DIR", "/etc/holywisp"))
@@ -111,6 +126,12 @@ ROLE_DEFAULT_PERMS = {
         "user.revoke",
         "key.add",
         "key.remove",
+        "domain.list",
+        "domain.add",
+        "domain.remove",
+        "domain.switch",
+        "domain.verify",
+        "domain.transfer",
     ],
     "tenant_admin": [
         "whoami",
@@ -129,6 +150,12 @@ ROLE_DEFAULT_PERMS = {
         "user.revoke",
         "key.add",
         "key.remove",
+        "domain.list",
+        "domain.add",
+        "domain.remove",
+        "domain.switch",
+        "domain.verify",
+        "domain.transfer",
     ],
     "tenant": [
         "whoami",
@@ -144,6 +171,11 @@ ROLE_DEFAULT_PERMS = {
         "stats.read",
         "key.add",
         "key.remove",
+        "domain.list",
+        "domain.add",
+        "domain.remove",
+        "domain.switch",
+        "domain.verify",
     ],
     "ci_deploy": [
         "whoami",
@@ -165,6 +197,7 @@ def default_policy():
         "core_protected_domains": sorted(CORE_PROTECTED_DOMAINS),
         "core_protected_sites": sorted(CORE_PROTECTED_SITES),
         "principals": {},
+        "domains": {},
     }
 
 
@@ -178,6 +211,7 @@ def load_policy(policy_path=POLICY_PATH):
     data.setdefault("core_protected_domains", sorted(CORE_PROTECTED_DOMAINS))
     data.setdefault("core_protected_sites", sorted(CORE_PROTECTED_SITES))
     data.setdefault("principals", {})
+    data.setdefault("domains", {})
     return data
 
 
@@ -445,9 +479,12 @@ def validate_tenant_site_config(
     for pname, pcfg in (policy.get("principals") or {}).items():
         if pname == principal_name:
             continue
+        if pcfg.get("created_by") == principal_name:
+            continue
         for dom in pcfg.get("allowed_domains") or []:
             other_principal_domains.append(normalize_domain(dom))
 
+    domains_map = policy.get("domains") or {}
     for sn_line in server_name_matches:
         for raw_dom in sn_line.split():
             dom = normalize_domain(raw_dom)
@@ -455,6 +492,12 @@ def validate_tenant_site_config(
                 raise ValueError(f"Invalid or catch-all server_name '{raw_dom}'.")
             if is_protected_domain(dom, policy):
                 raise ValueError(f"Domain '{raw_dom}' is protected and reserved for cluster admins.")
+            rec = domains_map.get(dom)
+            if rec:
+                owner = rec.get("owner")
+                owner_cfg = (policy.get("principals") or {}).get(owner) or {}
+                if owner and owner != principal_name and owner_cfg.get("created_by") != principal_name:
+                    raise ValueError(f"Domain '{raw_dom}' is owned by another tenant ('{owner}').")
             if any(domain_matches_pattern(dom, pat) or domain_matches_pattern(pat, dom) for pat in other_principal_domains):
                 raise ValueError(f"Domain '{raw_dom}' is reserved for another tenant.")
             matched_owned = any(domain_matches_pattern(dom, pat) for pat in allowed_domains)
@@ -881,6 +924,141 @@ def validate_delegated_grant(caller_name: str, caller_cfg: dict, target_name: st
     return req_role
 
 
+def _resp_encode(*parts: str) -> bytes:
+    buf = f"*{len(parts)}\r\n".encode("utf-8")
+    for part in parts:
+        raw = str(part).encode("utf-8")
+        buf += f"${len(raw)}\r\n".encode("utf-8") + raw + b"\r\n"
+    return buf
+
+
+def _resp_read_line(sock_file):
+    line = sock_file.readline()
+    if not line:
+        raise OSError("Unexpected EOF from Redis")
+    return line.rstrip(b"\r\n")
+
+
+def _resp_read_reply(sock_file):
+    line = _resp_read_line(sock_file)
+    if not line:
+        return None
+    prefix, body = line[:1], line[1:]
+    if prefix in {b"+", b":"}:
+        return body.decode("utf-8", errors="replace")
+    if prefix == b"-":
+        raise RuntimeError(body.decode("utf-8", errors="replace"))
+    if prefix == b"$":
+        n = int(body)
+        if n < 0:
+            return None
+        data = sock_file.read(n)
+        sock_file.read(2)
+        return data.decode("utf-8", errors="replace")
+    return None
+
+
+def redis_linkroute_op(op: str, domain: str, site: str | None = None, conf_dir: Path = CONF_DIR):
+    cfg_path = conf_dir / "conf.d" / "redis-ssl.conf"
+    if not cfg_path.exists():
+        return {"ok": False, "skipped": "redis-ssl.conf missing"}
+    txt = cfg_path.read_text(encoding="utf-8", errors="replace")
+    m = re.search(r'url\s+"(redis://[^"]+)"', txt)
+    if not m:
+        return {"ok": False, "skipped": "redis url missing"}
+    parsed = urlparse(m.group(1))
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 6379
+    password = parsed.password or ""
+    db_num = (parsed.path or "/0").lstrip("/") or "0"
+
+    try:
+        with socket.create_connection((host, port), timeout=5) as sock:
+            sock_file = sock.makefile("rb")
+            if password:
+                sock.sendall(_resp_encode("AUTH", password))
+                _resp_read_reply(sock_file)
+            if db_num != "0":
+                sock.sendall(_resp_encode("SELECT", db_num))
+                _resp_read_reply(sock_file)
+            if op == "hset":
+                sock.sendall(_resp_encode("HSET", "linkroute:v1", domain, site or ""))
+            elif op == "hdel":
+                sock.sendall(_resp_encode("HDEL", "linkroute:v1", domain))
+            else:
+                sock.sendall(_resp_encode("HGET", "linkroute:v1", domain))
+            val = _resp_read_reply(sock_file)
+            return {"ok": True, "value": val}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def is_domain_owned_by_caller(domain: str, caller_name: str, caller_cfg: dict, policy: dict) -> bool:
+    if caller_cfg.get("role") == "admin":
+        return True
+    dom = normalize_domain(domain)
+    rec = (policy.get("domains") or {}).get(dom)
+    if rec:
+        owner = rec.get("owner")
+        if owner == caller_name:
+            return True
+        owner_cfg = (policy.get("principals") or {}).get(owner) or {}
+        if owner_cfg.get("created_by") == caller_name:
+            return True
+        return False
+    allowed = [normalize_domain(d) for d in (caller_cfg.get("allowed_domains") or [])]
+    return any(domain_matches_pattern(dom, pat) for pat in allowed)
+
+
+def resolve_dns_status(domain: str):
+    dom = normalize_domain(domain).lstrip("*.")
+    ips = set()
+    try:
+        for info in socket.getaddrinfo(dom, 443, type=socket.SOCK_STREAM):
+            ips.add(info[4][0])
+    except Exception:
+        pass
+    cnames = []
+    if shutil.which("dig"):
+        try:
+            proc = subprocess.run(
+                ["dig", "+short", "CNAME", dom],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if proc.returncode == 0:
+                cnames = [normalize_domain(ln) for ln in proc.stdout.splitlines() if ln.strip()]
+        except Exception:
+            pass
+    points_to_edge = EDGE_PUBLIC_IP in ips
+    points_to_byod = any(c in BYOD_CNAME_TARGETS for c in cnames)
+    return {
+        "addresses": sorted(ips),
+        "cnames": cnames,
+        "pointsToEdge": points_to_edge,
+        "pointsToByodTarget": points_to_byod,
+        "ready": points_to_edge or points_to_byod,
+    }
+
+
+def scan_site_domains_map(conf_dir: Path = CONF_DIR) -> dict[str, list[str]]:
+    out = {}
+    avail_dir = conf_dir / "sites-available"
+    if not avail_dir.exists():
+        return out
+    for p in sorted(avail_dir.glob("*.conf")):
+        txt = p.read_text(encoding="utf-8", errors="replace")
+        found = []
+        for m in re.finditer(r"^\s*server_name\s+([^;]+);", txt, flags=re.M):
+            for tok in m.group(1).split():
+                d = normalize_domain(tok)
+                if d and d not in found:
+                    found.append(d)
+        out[p.stem] = found
+    return out
+
+
 def handle_rpc(
     request: dict,
     caller_name: str,
@@ -1224,6 +1402,350 @@ def handle_rpc(
             write_unified_holywisp_keys(policy, auth_dir=auth_dir)
         return {"ok": True, "principal": target, "removedKeyId": kid}, target
 
+    if action == "user.update":
+        params_copy = dict(params)
+        req_copy = dict(request, action="user.grant", params=params_copy)
+        return handle_rpc(
+            req_copy,
+            caller_name,
+            caller_cfg,
+            policy,
+            policy_path=policy_path,
+            conf_dir=conf_dir,
+            auth_dir=auth_dir,
+            holywisp_bin=holywisp_bin,
+            dry_env=dry_env,
+        )
+
+    if action == "domain.list":
+        if not has_perm(caller_cfg, "domain.list"):
+            raise PermissionError("Missing permission domain.list")
+        site_domains = scan_site_domains_map(conf_dir=conf_dir)
+        domains_map = policy.get("domains") or {}
+        rows = []
+        seen = set()
+        for dom, rec in sorted(domains_map.items()):
+            owner = rec.get("owner")
+            owner_cfg = (policy.get("principals") or {}).get(owner) or {}
+            if caller_cfg.get("role") == "admin" or owner == caller_name or owner_cfg.get("created_by") == caller_name:
+                site = rec.get("site")
+                ep = enabled_dir / f"{site}.conf" if site else None
+                rows.append(
+                    {
+                        "domain": dom,
+                        "owner": owner,
+                        "site": site,
+                        "mode": rec.get("mode", "vhost"),
+                        "byodTarget": rec.get("byod_target"),
+                        "enabled": bool(ep and (ep.exists() or ep.is_symlink())),
+                        "boundInConfig": bool(site and dom in site_domains.get(site, [])),
+                    }
+                )
+                seen.add(dom)
+        for site in principal_existing_sites(caller_cfg, avail_dir):
+            ep = enabled_dir / f"{site}.conf"
+            for dom in site_domains.get(site, []):
+                if dom in seen:
+                    continue
+                if caller_cfg.get("role") == "admin" or not dom.startswith("*."):
+                    rows.append(
+                        {
+                            "domain": dom,
+                            "owner": domains_map.get(dom, {}).get("owner") or caller_name,
+                            "site": site,
+                            "mode": "vhost",
+                            "byodTarget": None,
+                            "enabled": ep.exists() or ep.is_symlink(),
+                            "boundInConfig": True,
+                        }
+                    )
+                    seen.add(dom)
+        return {"ok": True, "principal": caller_name, "count": len(rows), "domains": rows}, "domains"
+
+    if action == "domain.add":
+        if not has_perm(caller_cfg, "domain.add"):
+            raise PermissionError("Missing permission domain.add")
+        dom = normalize_domain(params.get("domain") or "")
+        if not dom or dom in {"_", "*"} or not SAFE_DOMAIN_RE.match(dom):
+            raise ValueError(f"Invalid domain '{params.get('domain') or ''}'.")
+        if caller_cfg.get("role") != "admin" and is_protected_domain(dom, policy):
+            raise PermissionError(f"Domain '{dom}' is protected and reserved for cluster admins.")
+        site = str(params.get("site") or "").replace(".conf", "").strip()
+        if not site:
+            owned = principal_existing_sites(caller_cfg, avail_dir)
+            if len(owned) == 1:
+                site = owned[0]
+            else:
+                raise ValueError("Provide `site` when adding a domain.")
+        if not SAFE_SITE_RE.match(site):
+            raise ValueError(f"Invalid site '{site}'")
+
+        ap = avail_dir / f"{site}.conf"
+        existed = ap.exists()
+        if not is_site_owned(caller_cfg, site, policy, creating=not existed):
+            raise PermissionError(f"Access denied for site '{site}'")
+
+        existing_rec = (policy.get("domains") or {}).get(dom)
+        if existing_rec and not is_domain_owned_by_caller(dom, caller_name, caller_cfg, policy):
+            raise PermissionError(f"Domain '{dom}' is already owned by '{existing_rec.get('owner')}'")
+
+        if caller_cfg.get("role") != "admin":
+            allowed_doms = [normalize_domain(d) for d in (caller_cfg.get("allowed_domains") or [])]
+            matched_owned = any(domain_matches_pattern(dom, pat) for pat in allowed_doms)
+            if not matched_owned and not caller_cfg.get("allow_custom_domains"):
+                raise PermissionError(f"Domain '{dom}' is outside principal allowed_domains.")
+            other_claimed = scan_claimed_domains_on_disk(exclude_site=site, conf_dir=conf_dir)
+            if not matched_owned and any(domain_matches_pattern(dom, c) or domain_matches_pattern(c, dom) for c in other_claimed):
+                raise ValueError(f"Domain '{dom}' conflicts with an existing site config.")
+
+        byod_flag = bool(params.get("byod", False))
+        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+        if byod_flag:
+            redis_res = {"ok": True, "dryEnv": True} if dry_env else redis_linkroute_op("hset", dom, site, conf_dir=conf_dir)
+            if not redis_res.get("ok") and not dry_env:
+                return {"ok": False, "domain": dom, "site": site, "error": f"Redis linkroute update failed: {redis_res.get('error')}"}, dom
+            policy.setdefault("domains", {})[dom] = {
+                "owner": existing_rec.get("owner") if existing_rec else caller_name,
+                "site": site,
+                "mode": "byod",
+                "byod_target": site,
+                "created_at": existing_rec.get("created_at", now_iso) if existing_rec else now_iso,
+                "updated_at": now_iso,
+            }
+            save_policy(policy, policy_path=policy_path)
+            return {"ok": True, "domain": dom, "site": site, "mode": "byod", "owner": policy["domains"][dom]["owner"]}, dom
+
+        if not existed:
+            upsert_resp, _ = handle_rpc(
+                {
+                    "action": "site.upsert",
+                    "params": {
+                        "site": site,
+                        "serverNames": [dom],
+                        "proxyPass": params.get("proxyPass"),
+                        "root": params.get("root"),
+                        "preset": params.get("preset") or "auto",
+                        "enable": True,
+                        "reload": params.get("reload", True),
+                        "dryRun": bool(params.get("dryRun")),
+                    },
+                },
+                caller_name,
+                caller_cfg,
+                policy,
+                policy_path=policy_path,
+                conf_dir=conf_dir,
+                auth_dir=auth_dir,
+                holywisp_bin=holywisp_bin,
+                dry_env=dry_env,
+            )
+            if not upsert_resp.get("ok"):
+                return upsert_resp, dom
+        else:
+            cur = ap.read_text(encoding="utf-8", errors="replace")
+            sn_re = re.compile(r"^(\s*server_name\s+)([^;]+)(;)", flags=re.M)
+            m = sn_re.search(cur)
+            if not m:
+                return {"ok": False, "domain": dom, "site": site, "error": f"No server_name directive in {site}.conf"}, dom
+            existing_names = m.group(2).strip().split()
+            if dom not in [normalize_domain(n) for n in existing_names]:
+                updated = sn_re.sub(rf"\g<1>{' '.join(existing_names)} {dom}\g<3>", cur, count=1)
+                upsert_resp, _ = handle_rpc(
+                    {
+                        "action": "site.upsert",
+                        "params": {
+                            "site": site,
+                            "content": updated,
+                            "enable": True,
+                            "reload": params.get("reload", True),
+                            "dryRun": bool(params.get("dryRun")),
+                        },
+                    },
+                    caller_name,
+                    caller_cfg,
+                    policy,
+                    policy_path=policy_path,
+                    conf_dir=conf_dir,
+                    auth_dir=auth_dir,
+                    holywisp_bin=holywisp_bin,
+                    dry_env=dry_env,
+                )
+                if not upsert_resp.get("ok"):
+                    return upsert_resp, dom
+
+        if not params.get("dryRun"):
+            policy.setdefault("domains", {})[dom] = {
+                "owner": existing_rec.get("owner") if existing_rec else caller_name,
+                "site": site,
+                "mode": "vhost",
+                "byod_target": None,
+                "created_at": existing_rec.get("created_at", now_iso) if existing_rec else now_iso,
+                "updated_at": now_iso,
+            }
+            save_policy(policy, policy_path=policy_path)
+        return {"ok": True, "domain": dom, "site": site, "mode": "vhost", "owner": caller_name}, dom
+
+    if action == "domain.remove":
+        if not has_perm(caller_cfg, "domain.remove"):
+            raise PermissionError("Missing permission domain.remove")
+        dom = normalize_domain(params.get("domain") or "")
+        if not dom:
+            raise ValueError("Domain is required.")
+        if caller_cfg.get("role") != "admin" and is_protected_domain(dom, policy):
+            raise PermissionError(f"Domain '{dom}' is protected.")
+        rec = (policy.get("domains") or {}).get(dom)
+        if not is_domain_owned_by_caller(dom, caller_name, caller_cfg, policy):
+            raise PermissionError(f"Access denied to domain '{dom}'")
+        site = str(params.get("site") or (rec or {}).get("site") or "").replace(".conf", "").strip()
+        if site:
+            ap = avail_dir / f"{site}.conf"
+            if ap.exists() and is_site_owned(caller_cfg, site, policy, creating=False):
+                cur = ap.read_text(encoding="utf-8", errors="replace")
+                sn_re = re.compile(r"^(\s*server_name\s+)([^;]+)(;)", flags=re.M)
+                m = sn_re.search(cur)
+                if m:
+                    existing_names = m.group(2).strip().split()
+                    kept = [n for n in existing_names if normalize_domain(n) != dom]
+                    if len(kept) != len(existing_names):
+                        if not kept:
+                            raise ValueError(f"Removing '{dom}' leaves '{site}' with no server_name; delete the site instead.")
+                        updated = sn_re.sub(rf"\g<1>{' '.join(kept)}\g<3>", cur, count=1)
+                        upsert_resp, _ = handle_rpc(
+                            {
+                                "action": "site.upsert",
+                                "params": {
+                                    "site": site,
+                                    "content": updated,
+                                    "enable": (enabled_dir / f"{site}.conf").exists() or (enabled_dir / f"{site}.conf").is_symlink(),
+                                    "reload": params.get("reload", True),
+                                },
+                            },
+                            caller_name,
+                            caller_cfg,
+                            policy,
+                            policy_path=policy_path,
+                            conf_dir=conf_dir,
+                            auth_dir=auth_dir,
+                            holywisp_bin=holywisp_bin,
+                            dry_env=dry_env,
+                        )
+                        if not upsert_resp.get("ok"):
+                            return upsert_resp, dom
+        if rec and rec.get("mode") == "byod" and not dry_env:
+            redis_linkroute_op("hdel", dom, conf_dir=conf_dir)
+        if dom in (policy.get("domains") or {}):
+            del policy["domains"][dom]
+            save_policy(policy, policy_path=policy_path)
+        return {"ok": True, "removed": dom, "site": site or None}, dom
+
+    if action == "domain.switch":
+        if not has_perm(caller_cfg, "domain.switch"):
+            raise PermissionError("Missing permission domain.switch")
+        dom = normalize_domain(params.get("domain") or "")
+        site = str(params.get("site") or "").replace(".conf", "").strip()
+        if not site and dom:
+            rec = (policy.get("domains") or {}).get(dom)
+            if rec and rec.get("site"):
+                site = rec["site"]
+            else:
+                for sname, dlist in scan_site_domains_map(conf_dir=conf_dir).items():
+                    if dom in dlist:
+                        site = sname
+                        break
+        if not site or not SAFE_SITE_RE.match(site):
+            raise ValueError("Provide an owned `site` or `domain`.")
+        if not is_site_owned(caller_cfg, site, policy, creating=False):
+            raise PermissionError(f"Access denied for site '{site}'")
+        ap = avail_dir / f"{site}.conf"
+        if not ap.exists():
+            return {"ok": False, "site": site, "error": f"Site '{site}' does not exist"}, site
+        cur = ap.read_text(encoding="utf-8", errors="replace")
+        proxy_pass = params.get("proxyPass")
+        root = params.get("root")
+        preset = params.get("preset") or "auto"
+        if proxy_pass:
+            if not re.search(r"^\s*proxy_pass\s+[^;]+;", cur, flags=re.M):
+                raise ValueError(f"No proxy_pass directive found in {site}.conf; use site.upsert.")
+            updated = re.sub(r"^(\s*proxy_pass\s+)[^;]+(;)", rf"\g<1>{proxy_pass}\g<2>", cur, count=1, flags=re.M)
+        elif root:
+            if re.search(r"^\s*site\s+[^\s;{]+\s*\{[^}]*\}", cur, flags=re.M):
+                updated = re.sub(
+                    r"^(\s*)site\s+[^\s;{]+\s*\{[^}]*\}",
+                    rf"\g<1>site {root} {{\n\g<1>    preset {preset};\n\g<1>}}",
+                    cur,
+                    count=1,
+                    flags=re.M,
+                )
+            else:
+                updated = re.sub(r"(\n\s*location\s+)", rf"\n    site {root} {{\n        preset {preset};\n    }}\n\g<1>", cur, count=1)
+        else:
+            raise ValueError("Provide `proxyPass` or `root` to switch backend/frontend.")
+        resp, _ = handle_rpc(
+            {
+                "action": "site.upsert",
+                "params": {
+                    "site": site,
+                    "content": updated,
+                    "enable": True,
+                    "reload": params.get("reload", True),
+                    "dryRun": bool(params.get("dryRun")),
+                },
+            },
+            caller_name,
+            caller_cfg,
+            policy,
+            policy_path=policy_path,
+            conf_dir=conf_dir,
+            auth_dir=auth_dir,
+            holywisp_bin=holywisp_bin,
+            dry_env=dry_env,
+        )
+        return {**resp, "domain": dom or None, "site": site}, dom or site
+
+    if action == "domain.verify":
+        if not has_perm(caller_cfg, "domain.verify"):
+            raise PermissionError("Missing permission domain.verify")
+        dom = normalize_domain(params.get("domain") or "")
+        if not dom or not SAFE_DOMAIN_RE.match(dom):
+            raise ValueError(f"Invalid domain '{params.get('domain') or ''}'.")
+        rec = (policy.get("domains") or {}).get(dom)
+        dns_info = {"addresses": [], "cnames": [], "pointsToEdge": False, "pointsToByodTarget": False, "ready": False} if dry_env else resolve_dns_status(dom)
+        return {
+            "ok": True,
+            "domain": dom,
+            "owner": (rec or {}).get("owner"),
+            "site": (rec or {}).get("site"),
+            "mode": (rec or {}).get("mode"),
+            "dns": dns_info,
+        }, dom
+
+    if action == "domain.transfer":
+        if not has_perm(caller_cfg, "domain.transfer"):
+            raise PermissionError("Missing permission domain.transfer")
+        dom = normalize_domain(params.get("domain") or "")
+        to_name = str(params.get("toPrincipal") or "").strip().lower()
+        if not dom or not to_name:
+            raise ValueError("Provide `domain` and `toPrincipal`.")
+        rec = (policy.get("domains") or {}).get(dom)
+        if not rec:
+            raise ValueError(f"Domain '{dom}' is not registered in ownership table.")
+        if not is_domain_owned_by_caller(dom, caller_name, caller_cfg, policy):
+            raise PermissionError(f"Access denied to transfer domain '{dom}'")
+        target_cfg = (policy.get("principals") or {}).get(to_name)
+        if not target_cfg:
+            raise ValueError(f"Target principal '{to_name}' does not exist.")
+        if caller_cfg.get("role") != "admin" and to_name != caller_name and target_cfg.get("created_by") != caller_name:
+            raise PermissionError(f"Cannot transfer domain to principal '{to_name}' outside your scope.")
+        rec["owner"] = to_name
+        rec["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        tdoms = list(target_cfg.get("allowed_domains") or [])
+        if dom not in [normalize_domain(d) for d in tdoms]:
+            tdoms.append(dom)
+            target_cfg["allowed_domains"] = tdoms
+        save_policy(policy, policy_path=policy_path)
+        return {"ok": True, "domain": dom, "owner": to_name, "site": rec.get("site")}, dom
+
     raise ValueError(f"Unknown RBAC action '{action}'")
 
 
@@ -1261,6 +1783,21 @@ def sync_seed_file(seed_file: Path, policy_path: Path = POLICY_PATH, auth_dir: P
         merged["enabled"] = bool(scfg.get("enabled", True))
         merged["created_by"] = scfg.get("created_by", "seed")
         principals[pname] = merged
+        domains_map = policy.setdefault("domains", {})
+        primary_site = (merged.get("sites") or [None])[0]
+        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        for raw_dom in merged.get("allowed_domains") or []:
+            d = normalize_domain(raw_dom)
+            if not d or d.startswith("*.") or d in domains_map:
+                continue
+            domains_map[d] = {
+                "owner": pname,
+                "site": primary_site,
+                "mode": "vhost",
+                "byod_target": None,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            }
 
     save_policy(policy, policy_path=policy_path)
     sync_all_authorized_keys(policy, auth_dir=auth_dir)
