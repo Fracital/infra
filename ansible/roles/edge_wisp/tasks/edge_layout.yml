@@ -74,6 +74,16 @@
     line: "127.0.0.1 coordinator.krunk.io matchmaker.krunk.io"
     state: present
 
+# The finder on edge polls each game server over UDP at ashburn-N.krunk.io. The public address
+# (divide) does not hairpin back to edge, so the polls time out and the finder drops every server.
+# Added by hand 2026-12-17; this keeps it across applies.
+- name: Ensure KrunkNative game server names resolve to the edge itself in /etc/hosts
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^\S+\s+ashburn-1\.krunk\.io\b'
+    line: "{{ edge_krunknative_hairpin_ip | default('172.16.5.10') }} ashburn-1.krunk.io ashburn-2.krunk.io ashburn-3.krunk.io ashburn-4.krunk.io ashburn-5.krunk.io ashburn-6.krunk.io ashburn-7.krunk.io ashburn-8.krunk.io ashburn-9.krunk.io"
+    state: present
+
 - name: Create /etc/ssl/terp-db directory
   ansible.builtin.file:
     path: /etc/ssl/terp-db
