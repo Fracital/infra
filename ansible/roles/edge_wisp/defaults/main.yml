@@ -201,7 +201,7 @@ holywisp_repo: https://github.com/Fracital/holyWisp.git
 # supporting no_register flag to lock down public signups on v.eli.gift.
 # 2026-12-18 bumped to a6e1cc250697: latest Fracital/holyWisp master (requires abulxt-wisp ownership on /var/lib/holywisp).
 # 2026-12-18 bumped to 9bf53996a7c6: conn.c Next.js fix, 7-day log retention, PSI warnings, health ABI, wispbaby split-brain + partial buckets, and ACME backoff logging.
-holywisp_ref: 9bf53996a7c6b08a3e9599cfbea72c177f6ceb39
+holywisp_ref: e23039d64abcca838472831b4a9e60ffe895b8b5
 # Controller cache for both sources: built binaries, npm downloads, and the
 # per-host configs tasks/verify.yml checks.
 holywisp_build_dir: "{{ lookup('env', 'HOME') }}/.cache/abulxt/holywisp"
@@ -563,6 +563,7 @@ holywisp_edge_sites:
   - wisp.baby.conf
   - abstract.conf
   - splash.conf
+  - achroma.conf
   - flyinggorilla.conf
   - pages.eli.gift.conf
   - snootyrecords.conf
@@ -583,6 +584,9 @@ holywisp_redis_ssl_pubsub: "auto-ssl:invalidate"
 holywisp_vendor_update_enabled: true
 # Scoped per-service CI deploy users on edge (each entry: { name: "powermouse", pubkey: "ssh-ed25519 ..." }).
 holywisp_deploy_sites: []
+# Tiered SSH RBAC gate (root=admin, tenant_admin=delegation+sites, tenant=scoped sites).
+holywisp_rbac_enabled: false
+holywisp_rbac_seed_principals: {}
 # Scheduled polling timer is off by default: CI repository_dispatch triggers updates in real time.
 holywisp_vendor_update_timer_enabled: false
 holywisp_vendor_update_calendar: "daily"

@@ -73,6 +73,7 @@ sites = [
     "wisp.baby.conf",
     "abstract.conf",
     "splash.conf",
+    "achroma.conf",
     "flyinggorilla.conf",
     "pages.eli.gift.conf",
     "vibeos.conf",

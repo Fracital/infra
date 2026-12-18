@@ -58,12 +58,12 @@ key, so its clients are unaffected too.
 
 Interfaces in the edge's one netns:
 
-| Interface  | Kind                    | Port                                                  | Addresses            | Routing                                                                                  |
-| ---------- | ----------------------- | ----------------------------------------------------- | -------------------- | ---------------------------------------------------------------------------------------- |
-| `warp0..3` | outbound (existing)     | n/a                                                   | `172.16.0.2/32` each | fwmark base `0x7700`, tables `0x7701..0x7704` (`edge_warp`, unchanged)                   |
-| `wgop`     | inbound server          | udp 51820                                             | `172.16.8.1/32`      | operator clients `172.16.8.0/24`, masqueraded out the edge; Mullvad prefixes via `mull0` |
-| `mull0`    | outbound Mullvad client | n/a                                                   | Mullvad-assigned     | its own fwmark and table, clear of the `0x7700/0xff00` WARP block                        |
-| `wgexit`   | inbound server          | udp 51821 (internal port, DNAT from public 41820)     | `172.16.6.1/32`      | mullvad-exit clients `172.16.6.0/24`, routed into `mull0`                                |
+| Interface  | Kind                    | Port                                              | Addresses            | Routing                                                                                  |
+| ---------- | ----------------------- | ------------------------------------------------- | -------------------- | ---------------------------------------------------------------------------------------- |
+| `warp0..3` | outbound (existing)     | n/a                                               | `172.16.0.2/32` each | fwmark base `0x7700`, tables `0x7701..0x7704` (`edge_warp`, unchanged)                   |
+| `wgop`     | inbound server          | udp 51820                                         | `172.16.8.1/32`      | operator clients `172.16.8.0/24`, masqueraded out the edge; Mullvad prefixes via `mull0` |
+| `mull0`    | outbound Mullvad client | n/a                                               | Mullvad-assigned     | its own fwmark and table, clear of the `0x7700/0xff00` WARP block                        |
+| `wgexit`   | inbound server          | udp 51821 (internal port, DNAT from public 41820) | `172.16.6.1/32`      | mullvad-exit clients `172.16.6.0/24`, routed into `mull0`                                |
 
 Route ownership moves to the edge:
 

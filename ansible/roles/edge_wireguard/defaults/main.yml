@@ -116,3 +116,7 @@ edge_wireguard_deadman_seconds: 180
 # forward rules are limited to the VPN subnets. The masquerade is source-restricted.
 # This is a real posture change (docs/edge-wireguard-consolidation.md "The tradeoff").
 edge_wireguard_enable_forwarding: true
+
+# Optional scoped wgop peers restricted to SSH on edge and specific backend LAN IP(s).
+# Each entry: { name: "carbon", ip4: "172.16.8.38", ip6: "fd4a:67bb:666b::38", allow_daddr4: ["172.16.5.224"] }
+edge_wgop_isolated_peers: []

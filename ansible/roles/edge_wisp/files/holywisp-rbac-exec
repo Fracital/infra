@@ -1,0 +1,1283 @@
+#!/usr/bin/env python3
+"""Server-side tiered RBAC enforcement gate for holyWisp on edge.
+
+Invoked directly by root (--principal root) or via passwordless sudo from root-owned
+authorized_keys forced commands for tenant_admin and tenant principals.
+Enforces strict site, domain, upstream, static-root, delegation, and Wisp-egress
+isolation, validates configs in staging with holywisp -t/-T, and audits every call.
+"""
+
+import argparse
+import grp
+import json
+import os
+import posixpath
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+
+POLICY_PATH = Path(os.environ.get("HOLYWISP_RBAC_POLICY", "/etc/holywisp/rbac.json"))
+CONF_DIR = Path(os.environ.get("HOLYWISP_CONF_DIR", "/etc/holywisp"))
+STATIC_ROOT_BASE = Path(os.environ.get("HOLYWISP_STATIC_ROOT_BASE", "/srv/edge-sites"))
+AUDIT_FILE = Path(os.environ.get("HOLYWISP_AUDIT_FILE", "/var/log/holywisp/audit.jsonl"))
+AUTH_KEYS_DIR = Path(os.environ.get("HOLYWISP_AUTH_KEYS_DIR", "/etc/ssh/authorized_keys.d"))
+HOLYWISP_BIN = os.environ.get("HOLYWISP_BIN", "/usr/local/bin/holywisp")
+DEPLOY_GATE_BIN = os.environ.get("HOLYWISP_DEPLOY_GATE_BIN", "/usr/local/sbin/edge-site-deploy-gate")
+RBAC_EXEC_BIN = os.environ.get("HOLYWISP_RBAC_EXEC_BIN", "/usr/local/sbin/holywisp-rbac-exec")
+SERVICE_UNIT = os.environ.get("HOLYWISP_SERVICE_UNIT", "abulxt-edge-wisp.service")
+AUDIT_RETENTION_DAYS = 7
+
+SAFE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,47}$")
+SAFE_SITE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+SAFE_DOMAIN_RE = re.compile(
+    r"^(?:\*\.)?[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$"
+)
+SSH_PUBKEY_RE = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com)\s+[A-Za-z0-9+/=]+(?:\s+[^\r\n]*)?$")
+
+CORE_PROTECTED_DOMAINS = {
+    "fracit.al",
+    "wisp.baby",
+    "holyunb.locker",
+    "abstracteducation.loan",
+    "krunk.io",
+    "eli.gift",
+    "estro.help",
+    "blockshooter.io",
+    "snootyrecords.com",
+}
+
+CORE_PROTECTED_SITES = {
+    "abstract",
+    "edge-services",
+    "flyinggorilla",
+    "fracital",
+    "holyunblocker",
+    "kewl",
+    "krunk.io",
+    "pages.eli.gift",
+    "snootyrecords",
+    "stomp",
+    "vault",
+    "vibeos",
+    "wisp.baby",
+}
+
+FORBIDDEN_DIRECTIVES = {
+    "use",
+    "include",
+    "load_module",
+    "redis_ssl",
+    "acme",
+    "resolver",
+    "env",
+    "default_server",
+    "client_body_temp_path",
+    "proxy_temp_path",
+    "fastcgi_pass",
+    "uwsgi_pass",
+    "scgi_pass",
+    "grpc_pass",
+    "alias",
+    "ssl_certificate",
+    "ssl_certificate_key",
+    "ssl_client_certificate",
+    "auth_request",
+    "krunk_raw_udp",
+    "reviq",
+    "mirror",
+}
+
+ROLE_DEFAULT_PERMS = {
+    "admin": [
+        "whoami",
+        "site.list",
+        "site.read",
+        "site.create",
+        "site.update",
+        "site.delete",
+        "site.toggle",
+        "deploy.static",
+        "edge.reload",
+        "logs.read",
+        "stats.read",
+        "user.list",
+        "user.grant",
+        "user.revoke",
+        "key.add",
+        "key.remove",
+    ],
+    "tenant_admin": [
+        "whoami",
+        "site.list",
+        "site.read",
+        "site.create",
+        "site.update",
+        "site.delete",
+        "site.toggle",
+        "deploy.static",
+        "edge.reload",
+        "logs.read",
+        "stats.read",
+        "user.list",
+        "user.grant",
+        "user.revoke",
+        "key.add",
+        "key.remove",
+    ],
+    "tenant": [
+        "whoami",
+        "site.list",
+        "site.read",
+        "site.create",
+        "site.update",
+        "site.delete",
+        "site.toggle",
+        "deploy.static",
+        "edge.reload",
+        "logs.read",
+        "stats.read",
+        "key.add",
+        "key.remove",
+    ],
+    "ci_deploy": [
+        "whoami",
+        "site.list",
+        "site.read",
+        "deploy.static",
+        "edge.reload",
+        "logs.read",
+        "stats.read",
+    ],
+}
+
+FORBIDDEN_UPSTREAM_PORTS = {22, 25, 3306, 5432, 6379, 6380}
+
+
+def default_policy():
+    return {
+        "version": 1,
+        "core_protected_domains": sorted(CORE_PROTECTED_DOMAINS),
+        "core_protected_sites": sorted(CORE_PROTECTED_SITES),
+        "principals": {},
+    }
+
+
+def load_policy(policy_path=POLICY_PATH):
+    if not policy_path.exists():
+        return default_policy()
+    data = json.loads(policy_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("Invalid RBAC policy format")
+    data.setdefault("version", 1)
+    data.setdefault("core_protected_domains", sorted(CORE_PROTECTED_DOMAINS))
+    data.setdefault("core_protected_sites", sorted(CORE_PROTECTED_SITES))
+    data.setdefault("principals", {})
+    return data
+
+
+def atomic_write(path_obj: Path, text: str, mode: int = 0o640, group_name: str | None = None):
+    path_obj.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path_obj.parent), prefix=f".{path_obj.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp_name, mode)
+        if group_name and os.geteuid() == 0:
+            try:
+                gid = grp.getgrnam(group_name).gr_gid
+                os.chown(tmp_name, 0, gid)
+            except KeyError:
+                pass
+        os.replace(tmp_name, str(path_obj))
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def save_policy(policy: dict, policy_path=POLICY_PATH):
+    atomic_write(
+        policy_path,
+        json.dumps(policy, indent=2, sort_keys=True) + "\n",
+        mode=0o640,
+        group_name="abulxt-wisp",
+    )
+
+
+def append_audit(
+    action: str,
+    target: str | None,
+    ok: bool,
+    summary: str,
+    principal: str,
+    role: str,
+    unix_user: str,
+    key_id: str | None = None,
+    client: dict | None = None,
+    audit_path: Path = AUDIT_FILE,
+):
+    now = time.time()
+    cutoff = now - (AUDIT_RETENTION_DAYS * 86400)
+    ssh_conn = (os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_CLIENT") or "").split()
+    req_ip = ssh_conn[0] if ssh_conn else "local"
+    entry = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+        "epoch": int(now),
+        "requestIp": req_ip,
+        "principal": principal,
+        "role": role,
+        "unixUser": unix_user,
+        "keyId": key_id,
+        "user": (client or {}).get("user") or principal,
+        "hostname": (client or {}).get("hostname"),
+        "desktop": (client or {}).get("desktop"),
+        "os": (client or {}).get("os"),
+        "sshUser": unix_user,
+        "action": action,
+        "target": target,
+        "ok": bool(ok),
+        "summary": str(summary or "")[:500],
+    }
+    kept = []
+    if audit_path.exists():
+        for line in audit_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+                if float(rec.get("epoch", now)) >= cutoff:
+                    kept.append(json.dumps(rec, separators=(",", ":")))
+            except Exception:
+                continue
+    kept.append(json.dumps(entry, separators=(",", ":")))
+    atomic_write(audit_path, "\n".join(kept) + "\n", mode=0o640, group_name="abulxt-wisp")
+    return entry
+
+
+def normalize_domain(dom: str) -> str:
+    return str(dom or "").strip().lower().rstrip(".")
+
+
+def domain_matches_pattern(domain: str, pattern: str) -> bool:
+    d = normalize_domain(domain)
+    p = normalize_domain(pattern)
+    if not d or not p:
+        return False
+    if p.startswith("*."):
+        base = p[2:]
+        if d.startswith("*."):
+            return d[2:] == base or d[2:].endswith("." + base)
+        return d == base or d.endswith("." + base)
+    if d.startswith("*."):
+        return d[2:] == p
+    return d == p
+
+
+def is_protected_domain(domain: str, policy: dict) -> bool:
+    d = normalize_domain(domain)
+    if d.startswith("*."):
+        d = d[2:]
+    protected = set(CORE_PROTECTED_DOMAINS) | set(policy.get("core_protected_domains") or [])
+    for root in protected:
+        r = normalize_domain(root)
+        if d == r or d.endswith("." + r):
+            return True
+    return False
+
+
+def strip_comments_and_scan_braces(text: str):
+    cleaned_lines = []
+    for raw_line in text.splitlines():
+        in_single = False
+        in_double = False
+        escaped = False
+        out_chars = []
+        for ch in raw_line:
+            if escaped:
+                out_chars.append(ch)
+                escaped = False
+                continue
+            if ch == "\\" and (in_single or in_double):
+                out_chars.append(ch)
+                escaped = True
+                continue
+            if ch == "'" and not in_double:
+                in_single = not in_single
+                out_chars.append(ch)
+                continue
+            if ch == '"' and not in_single:
+                in_double = not in_double
+                out_chars.append(ch)
+                continue
+            if ch == "#" and not in_single and not in_double:
+                break
+            out_chars.append(ch)
+        if in_single or in_double:
+            raise ValueError("Unterminated string quote in config.")
+        cleaned_lines.append("".join(out_chars))
+
+    cleaned = "\n".join(cleaned_lines)
+    depth = 0
+    for ch in cleaned:
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth < 0:
+                raise ValueError("Unbalanced '}' brace in config.")
+    if depth != 0:
+        raise ValueError("Unclosed '{' block in config.")
+    return cleaned
+
+
+def scan_claimed_domains_on_disk(exclude_site: str | None = None, conf_dir: Path = CONF_DIR) -> set[str]:
+    claimed = set()
+    avail_dir = conf_dir / "sites-available"
+    if not avail_dir.exists():
+        return claimed
+    for p in avail_dir.glob("*.conf"):
+        if exclude_site and p.stem == exclude_site:
+            continue
+        txt = p.read_text(encoding="utf-8", errors="replace")
+        for m in re.finditer(r"^\s*server_name\s+([^;]+);", txt, flags=re.M):
+            for tok in m.group(1).split():
+                claimed.add(normalize_domain(tok))
+    return claimed
+
+
+def is_static_path_allowed(raw_path: str, allowed_roots: list[str]) -> bool:
+    if "\x00" in raw_path or ".." in Path(raw_path).parts:
+        return False
+    norm = posixpath.normpath(raw_path)
+    if not norm.startswith("/"):
+        return False
+    for root in allowed_roots:
+        r = posixpath.normpath(str(root))
+        if not r.startswith("/"):
+            continue
+        if norm == r or norm.startswith(r + "/"):
+            return True
+    return False
+
+
+def is_site_owned(principal_cfg: dict, site_name: str, policy: dict, creating: bool = False) -> bool:
+    if principal_cfg.get("role") == "admin":
+        return True
+    clean = site_name.replace(".conf", "")
+    if clean in set(CORE_PROTECTED_SITES) or clean in set(policy.get("core_protected_sites") or []):
+        return False
+    explicit_sites = set(principal_cfg.get("sites") or [])
+    if clean in explicit_sites:
+        return True
+    for pref in principal_cfg.get("site_prefixes") or []:
+        if pref and clean.startswith(pref):
+            return True
+    return False
+
+
+def principal_existing_sites(principal_cfg: dict, avail_dir: Path) -> list[str]:
+    explicit = set(principal_cfg.get("sites") or [])
+    prefixes = [p for p in (principal_cfg.get("site_prefixes") or []) if p]
+    out = []
+    if not avail_dir.exists():
+        return sorted(explicit)
+    for p in sorted(avail_dir.glob("*.conf")):
+        name = p.stem
+        if principal_cfg.get("role") == "admin" or name in explicit or any(name.startswith(pref) for pref in prefixes):
+            out.append(name)
+    return out
+
+
+def validate_tenant_site_config(
+    content: str,
+    principal_name: str,
+    principal_cfg: dict,
+    site_name: str,
+    policy: dict,
+    conf_dir: Path = CONF_DIR,
+):
+    if "\x00" in content:
+        raise ValueError("Null byte not allowed in config.")
+    if "${" in content:
+        raise ValueError("Environment variable expansion (${...}) is forbidden in tenant configs.")
+
+    cleaned = strip_comments_and_scan_braces(content)
+    lines = cleaned.splitlines()
+
+    if not re.search(r"(?:^|\n)\s*server\s*\{", cleaned):
+        raise ValueError("Config must declare at least one `server { ... }` block.")
+
+    for line in lines:
+        s = line.strip()
+        if not s or s == "}":
+            continue
+        tok = re.split(r"[\s;{]+", s, maxsplit=1)[0].lower()
+        if tok in FORBIDDEN_DIRECTIVES or "lua" in tok:
+            raise ValueError(f"Directive '{tok}' is forbidden in tenant configs.")
+
+    listen_matches = re.findall(r"^\s*listen\s+([^;]+);", cleaned, flags=re.M)
+    for lm in listen_matches:
+        tokens = lm.strip().split()
+        if not tokens or tokens[0] != "443":
+            raise ValueError(f"Invalid listen directive '{lm.strip()}': only port 443 is permitted.")
+        for extra in tokens[1:]:
+            if extra.lower() not in {"ssl", "http2", "quic", "reuseport"}:
+                raise ValueError(f"Unsupported listen flag '{extra}'.")
+
+    server_name_matches = re.findall(r"^\s*server_name\s+([^;]+);", cleaned, flags=re.M)
+    if not server_name_matches:
+        raise ValueError("Tenant config must include `server_name`.")
+
+    allowed_domains = [normalize_domain(d) for d in (principal_cfg.get("allowed_domains") or [])]
+    allow_custom = bool(principal_cfg.get("allow_custom_domains", False))
+    other_claimed = scan_claimed_domains_on_disk(exclude_site=site_name, conf_dir=conf_dir)
+
+    other_principal_domains = []
+    for pname, pcfg in (policy.get("principals") or {}).items():
+        if pname == principal_name:
+            continue
+        for dom in pcfg.get("allowed_domains") or []:
+            other_principal_domains.append(normalize_domain(dom))
+
+    for sn_line in server_name_matches:
+        for raw_dom in sn_line.split():
+            dom = normalize_domain(raw_dom)
+            if dom in {"_", "*"} or not SAFE_DOMAIN_RE.match(dom):
+                raise ValueError(f"Invalid or catch-all server_name '{raw_dom}'.")
+            if is_protected_domain(dom, policy):
+                raise ValueError(f"Domain '{raw_dom}' is protected and reserved for cluster admins.")
+            if any(domain_matches_pattern(dom, pat) or domain_matches_pattern(pat, dom) for pat in other_principal_domains):
+                raise ValueError(f"Domain '{raw_dom}' is reserved for another tenant.")
+            matched_owned = any(domain_matches_pattern(dom, pat) for pat in allowed_domains)
+            if not matched_owned:
+                if not allow_custom:
+                    raise ValueError(f"Domain '{raw_dom}' is outside principal allowed_domains.")
+                if any(domain_matches_pattern(dom, c) or domain_matches_pattern(c, dom) for c in other_claimed):
+                    raise ValueError(f"Domain '{raw_dom}' conflicts with an existing site config.")
+
+    allowed_upstreams = set(str(u).strip().lower() for u in (principal_cfg.get("allowed_upstreams") or []))
+    for pm in re.findall(r"^\s*proxy_pass\s+([^;\s]+)\s*;", cleaned, flags=re.M):
+        parsed = urlparse(pm.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError(f"Invalid proxy_pass URL '{pm}'.")
+        host = parsed.hostname.lower()
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if port in FORBIDDEN_UPSTREAM_PORTS or port < 80 or port > 65535:
+            raise ValueError(f"Upstream port {port} is forbidden in proxy_pass.")
+        if host not in allowed_upstreams:
+            raise ValueError(f"Upstream host '{host}' is not in allowed_upstreams.")
+
+    allowed_roots = list(principal_cfg.get("allowed_static_roots") or [])
+    for site_prefix in principal_cfg.get("site_prefixes") or []:
+        if site_name.startswith(site_prefix):
+            allowed_roots.append(str(STATIC_ROOT_BASE / site_name))
+    for sm in re.findall(r"^\s*(?:site|root)\s+([^\s;{]+)", cleaned, flags=re.M):
+        if not is_static_path_allowed(sm.strip(), allowed_roots):
+            raise ValueError(f"Static path '{sm}' is outside allowed_static_roots.")
+
+    wisp_blocks = re.finditer(r"(?:^|\n)\s*wisp\s+[^\s{]+\s*\{([^}]*)\}", cleaned)
+    for wb in wisp_blocks:
+        body = wb.group(1)
+        egress_vals = re.findall(r"\begress\s+([^\s;]+)\s*;", body)
+        if egress_vals != ["public_only"]:
+            raise ValueError("Every wisp block in tenant configs must enforce `egress public_only;`.")
+
+
+def build_site_config(site_name: str, server_names: list[str], proxy_pass: str | None, root: str | None, preset: str = "auto"):
+    names = " ".join(server_names) if server_names else f"{site_name}.internal"
+    lines = [
+        f"# managed-by: holywisp-rbac ({site_name})",
+        "server {",
+        "    listen 443;",
+        f"    server_name {names};",
+        "",
+        "    wisp /wisp/ {",
+        "        egress public_only;",
+        "        transparent_http on;",
+        "    }",
+        "",
+    ]
+    if proxy_pass:
+        lines.extend(
+            [
+                "    location / {",
+                f"        proxy_pass {proxy_pass};",
+                "        proxy_http_version 1.1;",
+                "        proxy_buffering off;",
+                "        proxy_set_header Host $host;",
+                "        proxy_set_header X-Real-IP $remote_addr;",
+                "        proxy_set_header X-Forwarded-For $remote_addr;",
+                "        proxy_set_header CF-Connecting-IP $remote_addr;",
+                "        proxy_set_header X-Forwarded-Proto https;",
+                "        proxy_set_header Upgrade $http_upgrade;",
+                "        proxy_set_header Connection $connection_upgrade;",
+                "    }",
+            ]
+        )
+    elif root:
+        lines.extend(
+            [
+                f"    site {root} {{",
+                f"        preset {preset or 'auto'};",
+                "    }",
+            ]
+        )
+    else:
+        raise ValueError("Either `content` or one of `proxyPass` / `root` is required.")
+    lines.extend(["}", ""])
+    return "\n".join(lines)
+
+
+def load_edge_env(conf_dir: Path = CONF_DIR) -> dict[str, str]:
+    env = dict(os.environ)
+    for env_file in sorted(conf_dir.glob("*.env")):
+        for line in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip().strip("\r")
+    return env
+
+
+def validate_with_holywisp(
+    site_name: str,
+    candidate_content: str | None,
+    enable: bool | None,
+    conf_dir: Path = CONF_DIR,
+    holywisp_bin: str = HOLYWISP_BIN,
+):
+    if not Path(holywisp_bin).exists():
+        return {"ok": True, "skipped": "holywisp binary not present"}
+    with tempfile.TemporaryDirectory(prefix="hw-rbac-stage-") as td:
+        stage = Path(td)
+        shutil.copytree(conf_dir, stage, symlinks=True, dirs_exist_ok=True)
+        avail_rel = f"sites-available/{site_name}.conf"
+        enabled_link = stage / "sites-enabled" / f"{site_name}.conf"
+        avail_file = stage / avail_rel
+        if candidate_content is None:
+            if avail_file.exists():
+                avail_file.unlink()
+            if enabled_link.exists() or enabled_link.is_symlink():
+                enabled_link.unlink()
+        else:
+            avail_file.parent.mkdir(parents=True, exist_ok=True)
+            avail_file.write_text(candidate_content, encoding="utf-8")
+            if enable is True:
+                if enabled_link.exists() or enabled_link.is_symlink():
+                    enabled_link.unlink()
+                enabled_link.symlink_to(avail_file)
+            elif enable is False and (enabled_link.exists() or enabled_link.is_symlink()):
+                enabled_link.unlink()
+
+        for sl in (stage / "sites-enabled").glob("*"):
+            if sl.is_symlink():
+                target_avail = stage / "sites-available" / sl.name
+                if target_avail.exists():
+                    sl.unlink()
+                    sl.symlink_to(target_avail)
+
+        str_conf = str(conf_dir)
+        str_stage = str(stage)
+        for cf in stage.rglob("*.conf"):
+            if cf.is_file() and not cf.is_symlink():
+                txt = cf.read_text(encoding="utf-8", errors="replace")
+                if str_conf in txt:
+                    cf.write_text(txt.replace(str_conf, str_stage), encoding="utf-8")
+
+        env = load_edge_env(conf_dir)
+        for cmd in (
+            [holywisp_bin, "-T", str(stage / "holywisp.conf")],
+            [holywisp_bin, "-t", "--nginx-config", str(stage / "holywisp.conf")],
+        ):
+            proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=20)
+            if proc.returncode != 0:
+                msg = (proc.stderr or proc.stdout or "holywisp validation failed").strip()
+                return {"ok": False, "error": msg}
+    return {"ok": True}
+
+
+def reload_holywisp_service():
+    proc = subprocess.run(
+        ["systemctl", "kill", "-s", "HUP", SERVICE_UNIT],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    if proc.returncode != 0:
+        return {"ok": False, "error": (proc.stderr or proc.stdout or "reload failed").strip()}
+    chk = subprocess.run(
+        ["systemctl", "is-active", "--quiet", SERVICE_UNIT],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if chk.returncode != 0:
+        return {"ok": False, "error": f"{SERVICE_UNIT} is not active after reload"}
+    return {"ok": True}
+
+
+def ensure_unix_principal_user(unix_user: str):
+    if os.geteuid() != 0:
+        return
+    try:
+        pwd.getpwnam(unix_user)
+    except KeyError:
+        subprocess.run(
+            ["useradd", "--system", "--no-create-home", "--shell", "/bin/sh", "-G", "holywisp-rbac", unix_user],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return
+    subprocess.run(["usermod", "-aG", "holywisp-rbac", unix_user], check=True, capture_output=True, text=True)
+
+
+def write_authorized_keys_for_principal(principal_name: str, principal_cfg: dict, auth_dir: Path = AUTH_KEYS_DIR):
+    unix_user = principal_cfg["unix_user"]
+    key_file = auth_dir / unix_user
+    if not principal_cfg.get("enabled", True):
+        if key_file.exists():
+            key_file.unlink()
+        return
+    lines = []
+    for k in principal_cfg.get("keys") or []:
+        kid = k["id"]
+        pub = k["pubkey"].strip()
+        cmd = f"/usr/bin/sudo -n {RBAC_EXEC_BIN} --principal {principal_name} --key-id {kid}"
+        lines.append(
+            f'command="{cmd}",restrict,no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty {pub}'
+        )
+    content = ("\n".join(lines) + "\n") if lines else ""
+    atomic_write(key_file, content, mode=0o644)
+
+
+def sync_all_authorized_keys(policy: dict, auth_dir: Path = AUTH_KEYS_DIR):
+    if os.geteuid() != 0:
+        return
+    auth_dir.mkdir(parents=True, exist_ok=True)
+    active_users = set()
+    for pname, pcfg in (policy.get("principals") or {}).items():
+        unix_user = pcfg.get("unix_user") or f"deploy-{pname}"
+        pcfg["unix_user"] = unix_user
+        ensure_unix_principal_user(unix_user)
+        write_authorized_keys_for_principal(pname, pcfg, auth_dir=auth_dir)
+        active_users.add(unix_user)
+
+
+def resolve_caller_context(requested_principal: str | None, policy: dict):
+    euid = os.geteuid()
+    if euid != 0 and os.environ.get("HOLYWISP_RBAC_ALLOW_NONROOT_TEST") != "1":
+        raise PermissionError("holywisp-rbac-exec must execute as root")
+
+    sudo_user = os.environ.get("SUDO_USER") or ""
+    if sudo_user and sudo_user != "root":
+        if not requested_principal or requested_principal == "root":
+            raise PermissionError("Non-root sudo callers must specify a tenant principal")
+        pcfg = (policy.get("principals") or {}).get(requested_principal)
+        if not pcfg or not pcfg.get("enabled", True):
+            raise PermissionError(f"Principal '{requested_principal}' is disabled or unknown")
+        if pcfg.get("unix_user") != sudo_user:
+            raise PermissionError(f"SUDO_USER '{sudo_user}' does not match principal '{requested_principal}'")
+        return requested_principal, pcfg
+
+    if not requested_principal or requested_principal == "root":
+        admin_cfg = {
+            "role": "admin",
+            "unix_user": "root",
+            "enabled": True,
+            "sites": ["*"],
+            "site_prefixes": ["*"],
+            "max_sites": 9999,
+            "allowed_upstreams": ["*"],
+            "allowed_static_roots": ["/"],
+            "allowed_domains": ["*"],
+            "allow_custom_domains": True,
+            "permissions": list(ROLE_DEFAULT_PERMS["admin"]),
+        }
+        return "root", admin_cfg
+
+    pcfg = (policy.get("principals") or {}).get(requested_principal)
+    if not pcfg or not pcfg.get("enabled", True):
+        raise PermissionError(f"Principal '{requested_principal}' is disabled or unknown")
+    return requested_principal, pcfg
+
+
+def has_perm(principal_cfg: dict, perm: str) -> bool:
+    if principal_cfg.get("role") == "admin":
+        return True
+    return perm in set(principal_cfg.get("permissions") or ROLE_DEFAULT_PERMS.get(principal_cfg.get("role"), []))
+
+
+def sanitize_principal_view(name: str, cfg: dict) -> dict:
+    return {
+        "principal": name,
+        "role": cfg.get("role"),
+        "unixUser": cfg.get("unix_user"),
+        "enabled": bool(cfg.get("enabled", True)),
+        "sites": list(cfg.get("sites") or []),
+        "sitePrefixes": list(cfg.get("site_prefixes") or []),
+        "maxSites": cfg.get("max_sites"),
+        "allowedUpstreams": list(cfg.get("allowed_upstreams") or []),
+        "allowedStaticRoots": list(cfg.get("allowed_static_roots") or []),
+        "allowedDomains": list(cfg.get("allowed_domains") or []),
+        "allowCustomDomains": bool(cfg.get("allow_custom_domains", False)),
+        "permissions": list(cfg.get("permissions") or ROLE_DEFAULT_PERMS.get(cfg.get("role"), [])),
+        "createdBy": cfg.get("created_by"),
+        "keyIds": [k.get("id") for k in (cfg.get("keys") or [])],
+    }
+
+
+def validate_delegated_grant(caller_name: str, caller_cfg: dict, target_name: str, req: dict, existing_target: dict | None):
+    caller_role = caller_cfg.get("role")
+    if not SAFE_NAME_RE.match(target_name) or target_name in {"root", "all", caller_name}:
+        raise ValueError(f"Invalid target principal name '{target_name}'.")
+
+    req_role = str(req.get("role") or "tenant").strip()
+    if req_role not in ROLE_DEFAULT_PERMS:
+        raise ValueError(f"Invalid role '{req_role}'.")
+
+    if caller_role == "admin":
+        return req_role
+
+    if caller_role != "tenant_admin":
+        raise PermissionError("Only admin or tenant_admin may grant users.")
+
+    required_prefix = f"{caller_name}-"
+    if not target_name.startswith(required_prefix):
+        raise PermissionError(f"tenant_admin '{caller_name}' may only create principals named '{required_prefix}<name>'.")
+    if existing_target and existing_target.get("created_by") != caller_name:
+        raise PermissionError(f"Principal '{target_name}' is not owned by '{caller_name}'.")
+    if req_role not in {"tenant", "ci_deploy"}:
+        raise PermissionError(f"tenant_admin cannot grant role '{req_role}'.")
+
+    caller_sites = set(caller_cfg.get("sites") or [])
+    caller_prefs = list(caller_cfg.get("site_prefixes") or [])
+    for s in req.get("sites") or []:
+        if s not in caller_sites and not any(s.startswith(p) for p in caller_prefs):
+            raise PermissionError(f"Granted site '{s}' exceeds caller scope.")
+    for p in req.get("sitePrefixes") or []:
+        if not any(p.startswith(cp) for cp in caller_prefs):
+            raise PermissionError(f"Granted site prefix '{p}' exceeds caller scope.")
+
+    caller_upstreams = set(caller_cfg.get("allowed_upstreams") or [])
+    for u in req.get("allowedUpstreams") or []:
+        if u not in caller_upstreams:
+            raise PermissionError(f"Granted upstream '{u}' exceeds caller scope.")
+
+    caller_roots = list(caller_cfg.get("allowed_static_roots") or [])
+    for r in req.get("allowedStaticRoots") or []:
+        if not is_static_path_allowed(r, caller_roots):
+            raise PermissionError(f"Granted static root '{r}' exceeds caller scope.")
+
+    caller_domains = [normalize_domain(d) for d in (caller_cfg.get("allowed_domains") or [])]
+    if req.get("allowCustomDomains") and not caller_cfg.get("allow_custom_domains"):
+        raise PermissionError("Cannot grant allowCustomDomains without holding it.")
+    for d in req.get("allowedDomains") or []:
+        if not caller_cfg.get("allow_custom_domains") and not any(domain_matches_pattern(d, cd) for cd in caller_domains):
+            raise PermissionError(f"Granted domain '{d}' exceeds caller scope.")
+
+    caller_perms = set(caller_cfg.get("permissions") or ROLE_DEFAULT_PERMS.get(caller_role, []))
+    req_perms = req.get("permissions") or ROLE_DEFAULT_PERMS[req_role]
+    for pm in req_perms:
+        if pm in {"user.grant", "user.revoke"} or pm not in caller_perms:
+            raise PermissionError(f"Cannot delegate permission '{pm}'.")
+
+    return req_role
+
+
+def handle_rpc(
+    request: dict,
+    caller_name: str,
+    caller_cfg: dict,
+    policy: dict,
+    policy_path: Path = POLICY_PATH,
+    conf_dir: Path = CONF_DIR,
+    auth_dir: Path = AUTH_KEYS_DIR,
+    holywisp_bin: str = HOLYWISP_BIN,
+    dry_env: bool = False,
+):
+    action = str(request.get("action") or "").strip()
+    params = request.get("params") or {}
+    if not isinstance(params, dict):
+        raise ValueError("params must be an object")
+
+    avail_dir = conf_dir / "sites-available"
+    enabled_dir = conf_dir / "sites-enabled"
+
+    if action == "whoami":
+        view = sanitize_principal_view(caller_name, caller_cfg)
+        view["ownedSites"] = principal_existing_sites(caller_cfg, avail_dir)
+        return {"ok": True, "principal": view}, action
+
+    if action == "site.list":
+        if not has_perm(caller_cfg, "site.list"):
+            raise PermissionError("Missing permission site.list")
+        names = principal_existing_sites(caller_cfg, avail_dir)
+        sites = []
+        for name in names:
+            ap = avail_dir / f"{name}.conf"
+            ep = enabled_dir / f"{name}.conf"
+            sites.append({"site": name, "exists": ap.exists(), "enabled": ep.exists() or ep.is_symlink()})
+        return {"ok": True, "principal": caller_name, "role": caller_cfg.get("role"), "sites": sites}, name_list_target(names)
+
+    if action == "site.read":
+        if not has_perm(caller_cfg, "site.read"):
+            raise PermissionError("Missing permission site.read")
+        site = str(params.get("site") or "").replace(".conf", "")
+        if not SAFE_SITE_RE.match(site):
+            raise ValueError(f"Invalid site '{site}'")
+        if not is_site_owned(caller_cfg, site, policy, creating=False):
+            raise PermissionError(f"Access denied to site '{site}'")
+        ap = avail_dir / f"{site}.conf"
+        if not ap.exists():
+            return {"ok": False, "site": site, "error": f"Site '{site}' does not exist"}, site
+        ep = enabled_dir / f"{site}.conf"
+        return {
+            "ok": True,
+            "site": site,
+            "enabled": ep.exists() or ep.is_symlink(),
+            "content": ap.read_text(encoding="utf-8", errors="replace"),
+        }, site
+
+    if action == "site.upsert":
+        site = str(params.get("site") or "").replace(".conf", "")
+        if not SAFE_SITE_RE.match(site):
+            raise ValueError(f"Invalid site '{site}'")
+        ap = avail_dir / f"{site}.conf"
+        existed = ap.exists()
+        need_perm = "site.update" if existed else "site.create"
+        if not has_perm(caller_cfg, need_perm):
+            raise PermissionError(f"Missing permission {need_perm}")
+        if not is_site_owned(caller_cfg, site, policy, creating=not existed):
+            raise PermissionError(f"Access denied for site '{site}'")
+
+        if not existed and caller_cfg.get("role") != "admin":
+            cur_sites = principal_existing_sites(caller_cfg, avail_dir)
+            max_sites = int(caller_cfg.get("max_sites") or 10)
+            if len(cur_sites) >= max_sites:
+                raise PermissionError(f"Site limit reached ({len(cur_sites)}/{max_sites})")
+
+        content = params.get("content")
+        if not content:
+            content = build_site_config(
+                site,
+                params.get("serverNames") or [],
+                params.get("proxyPass"),
+                params.get("root"),
+                params.get("preset") or "auto",
+            )
+
+        if caller_cfg.get("role") != "admin":
+            validate_tenant_site_config(content, caller_name, caller_cfg, site, policy, conf_dir=conf_dir)
+
+        enable = params.get("enable")
+        if enable is None:
+            enable = True
+        dry_run = bool(params.get("dryRun"))
+        reload_flag = params.get("reload", True)
+
+        if not dry_env:
+            val = validate_with_holywisp(site, content, enable, conf_dir=conf_dir, holywisp_bin=holywisp_bin)
+            if not val["ok"]:
+                return {"ok": False, "site": site, "error": val["error"]}, site
+
+        if dry_run:
+            return {"ok": True, "dryRun": True, "site": site, "content": content}, site
+
+        prev = avail_dir / f"{site}.conf.prev"
+        if existed:
+            shutil.copy2(ap, prev)
+        atomic_write(ap, content, mode=0o640, group_name="abulxt-wisp")
+        ep = enabled_dir / f"{site}.conf"
+        if enable:
+            if ep.exists() or ep.is_symlink():
+                ep.unlink()
+            ep.symlink_to(ap)
+        elif ep.exists() or ep.is_symlink():
+            ep.unlink()
+
+        if not dry_env and reload_flag:
+            rel_res = reload_holywisp_service()
+            if not rel_res["ok"]:
+                return {"ok": False, "site": site, "error": rel_res["error"]}, site
+
+        return {"ok": True, "site": site, "enabled": bool(enable), "reloaded": bool(reload_flag)}, site
+
+    if action == "site.delete":
+        if not has_perm(caller_cfg, "site.delete"):
+            raise PermissionError("Missing permission site.delete")
+        site = str(params.get("site") or "").replace(".conf", "")
+        if not SAFE_SITE_RE.match(site):
+            raise ValueError(f"Invalid site '{site}'")
+        if not is_site_owned(caller_cfg, site, policy, creating=False):
+            raise PermissionError(f"Access denied for site '{site}'")
+        if caller_cfg.get("role") != "admin" and site in (set(CORE_PROTECTED_SITES) | set(policy.get("core_protected_sites") or [])):
+            raise PermissionError("Cannot delete core protected site")
+        ap = avail_dir / f"{site}.conf"
+        ep = enabled_dir / f"{site}.conf"
+        if not ap.exists() and not ep.is_symlink():
+            return {"ok": False, "site": site, "error": f"Site '{site}' does not exist"}, site
+
+        reload_flag = params.get("reload", True)
+        if not dry_env:
+            val = validate_with_holywisp(site, None, False, conf_dir=conf_dir, holywisp_bin=holywisp_bin)
+            if not val["ok"]:
+                return {"ok": False, "site": site, "error": val["error"]}, site
+
+        if ep.exists() or ep.is_symlink():
+            ep.unlink()
+        if ap.exists():
+            if not params.get("purge"):
+                shutil.copy2(ap, avail_dir / f"{site}.conf.prev")
+            ap.unlink()
+
+        if not dry_env and reload_flag:
+            rel_res = reload_holywisp_service()
+            if not rel_res["ok"]:
+                return {"ok": False, "site": site, "error": rel_res["error"]}, site
+        return {"ok": True, "site": site, "deleted": True}, site
+
+    if action == "site.toggle":
+        if not has_perm(caller_cfg, "site.toggle"):
+            raise PermissionError("Missing permission site.toggle")
+        site = str(params.get("site") or "").replace(".conf", "")
+        if not SAFE_SITE_RE.match(site):
+            raise ValueError(f"Invalid site '{site}'")
+        if not is_site_owned(caller_cfg, site, policy, creating=False):
+            raise PermissionError(f"Access denied for site '{site}'")
+        enabled = bool(params.get("enabled"))
+        ap = avail_dir / f"{site}.conf"
+        ep = enabled_dir / f"{site}.conf"
+        if enabled and not ap.exists():
+            return {"ok": False, "site": site, "error": f"Site '{site}' not found in sites-available"}, site
+        if not dry_env:
+            content = ap.read_text(encoding="utf-8") if ap.exists() else None
+            val = validate_with_holywisp(site, content, enabled, conf_dir=conf_dir, holywisp_bin=holywisp_bin)
+            if not val["ok"]:
+                return {"ok": False, "site": site, "error": val["error"]}, site
+        if enabled:
+            if ep.exists() or ep.is_symlink():
+                ep.unlink()
+            ep.symlink_to(ap)
+        elif ep.exists() or ep.is_symlink():
+            ep.unlink()
+        if not dry_env and params.get("reload", True):
+            rel_res = reload_holywisp_service()
+            if not rel_res["ok"]:
+                return {"ok": False, "site": site, "error": rel_res["error"]}, site
+        return {"ok": True, "site": site, "enabled": enabled}, site
+
+    if action == "edge.reload":
+        if not has_perm(caller_cfg, "edge.reload"):
+            raise PermissionError("Missing permission edge.reload")
+        if dry_env:
+            return {"ok": True, "reloaded": True}, "edge"
+        res = reload_holywisp_service()
+        return {"ok": res["ok"], "reloaded": res["ok"], "error": res.get("error")}, "edge"
+
+    if action == "logs.read":
+        if not has_perm(caller_cfg, "logs.read"):
+            raise PermissionError("Missing permission logs.read")
+        nlines = max(1, min(500, int(params.get("lines") or 80)))
+        if dry_env:
+            return {"ok": True, "lines": []}, "logs"
+        proc = subprocess.run(
+            ["journalctl", "-u", SERVICE_UNIT, "-n", str(nlines), "--no-pager", "-o", "short-iso"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        lines = proc.stdout.splitlines()
+        if caller_cfg.get("role") != "admin":
+            tokens = set(principal_existing_sites(caller_cfg, avail_dir))
+            for u in caller_cfg.get("allowed_upstreams") or []:
+                tokens.add(str(u))
+            for d in caller_cfg.get("allowed_domains") or []:
+                tokens.add(normalize_domain(d).lstrip("*."))
+            tokens = {t for t in tokens if len(t) >= 3}
+            lines = [ln for ln in lines if any(tok in ln for tok in tokens)]
+        return {"ok": proc.returncode == 0, "lineCount": len(lines), "lines": lines}, "logs"
+
+    if action == "stats.read":
+        if not has_perm(caller_cfg, "stats.read"):
+            raise PermissionError("Missing permission stats.read")
+        names = principal_existing_sites(caller_cfg, avail_dir)
+        active = False
+        if not dry_env:
+            chk = subprocess.run(["systemctl", "is-active", "--quiet", SERVICE_UNIT], capture_output=True)
+            active = chk.returncode == 0
+        return {"ok": True, "serviceActive": active, "ownedSites": names}, "stats"
+
+    if action == "user.list":
+        if not has_perm(caller_cfg, "user.list"):
+            raise PermissionError("Missing permission user.list")
+        out = []
+        for pname, pcfg in sorted((policy.get("principals") or {}).items()):
+            if caller_cfg.get("role") == "admin" or pname == caller_name or pcfg.get("created_by") == caller_name:
+                out.append(sanitize_principal_view(pname, pcfg))
+        return {"ok": True, "principals": out}, "users"
+
+    if action == "user.grant":
+        if not has_perm(caller_cfg, "user.grant"):
+            raise PermissionError("Missing permission user.grant")
+        target = str(params.get("principal") or "").strip().lower()
+        existing = (policy.get("principals") or {}).get(target)
+        role = validate_delegated_grant(caller_name, caller_cfg, target, params, existing)
+        unix_user = f"deploy-{target}"
+        perms = params.get("permissions")
+        if perms is None:
+            perms = [
+                p
+                for p in ROLE_DEFAULT_PERMS[role]
+                if caller_cfg.get("role") == "admin" or p not in {"user.grant", "user.revoke"}
+            ]
+        keys = list(existing.get("keys") or []) if existing else []
+        if params.get("pubkey"):
+            pub = str(params["pubkey"]).strip()
+            if not SSH_PUBKEY_RE.match(pub):
+                raise ValueError("Invalid SSH public key format")
+            kid = f"k{len(keys) + 1}"
+            if not any(k["pubkey"] == pub for k in keys):
+                keys.append({"id": kid, "pubkey": pub, "added_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "added_by": caller_name})
+
+        new_cfg = {
+            "role": role,
+            "unix_user": unix_user,
+            "enabled": True,
+            "sites": list(params.get("sites") or []),
+            "site_prefixes": list(params.get("sitePrefixes") or []),
+            "max_sites": int(params.get("maxSites") or 5),
+            "allowed_upstreams": list(params.get("allowedUpstreams") or []),
+            "allowed_static_roots": list(params.get("allowedStaticRoots") or [str(STATIC_ROOT_BASE / target)]),
+            "allowed_domains": list(params.get("allowedDomains") or []),
+            "allow_custom_domains": bool(params.get("allowCustomDomains", False)),
+            "permissions": list(perms),
+            "keys": keys,
+            "created_by": existing.get("created_by") if existing else caller_name,
+        }
+        policy.setdefault("principals", {})[target] = new_cfg
+        save_policy(policy, policy_path=policy_path)
+        if not dry_env:
+            ensure_unix_principal_user(unix_user)
+            write_authorized_keys_for_principal(target, new_cfg, auth_dir=auth_dir)
+        return {"ok": True, "principal": sanitize_principal_view(target, new_cfg)}, target
+
+    if action == "user.revoke":
+        if not has_perm(caller_cfg, "user.revoke"):
+            raise PermissionError("Missing permission user.revoke")
+        target = str(params.get("principal") or "").strip().lower()
+        existing = (policy.get("principals") or {}).get(target)
+        if not existing:
+            return {"ok": False, "error": f"Unknown principal '{target}'"}, target
+        if caller_cfg.get("role") != "admin" and existing.get("created_by") != caller_name:
+            raise PermissionError(f"Cannot revoke principal '{target}' created by '{existing.get('created_by')}'")
+        del policy["principals"][target]
+        save_policy(policy, policy_path=policy_path)
+        if not dry_env:
+            kf = auth_dir / existing.get("unix_user", f"deploy-{target}")
+            if kf.exists():
+                kf.unlink()
+        return {"ok": True, "revoked": target}, target
+
+    if action == "key.add":
+        if not has_perm(caller_cfg, "key.add"):
+            raise PermissionError("Missing permission key.add")
+        target = str(params.get("principal") or caller_name).strip().lower()
+        pcfg = (policy.get("principals") or {}).get(target)
+        if not pcfg:
+            raise ValueError(f"Unknown principal '{target}'")
+        if caller_cfg.get("role") != "admin" and target != caller_name and pcfg.get("created_by") != caller_name:
+            raise PermissionError(f"Cannot add key for '{target}'")
+        pub = str(params.get("pubkey") or "").strip()
+        if not SSH_PUBKEY_RE.match(pub):
+            raise ValueError("Invalid SSH public key format")
+        keys = pcfg.setdefault("keys", [])
+        kid = str(params.get("keyId") or f"k{int(time.time())}").strip()
+        if not re.match(r"^[a-zA-Z0-9._-]{1,32}$", kid):
+            raise ValueError("Invalid keyId")
+        keys = [k for k in keys if k.get("id") != kid]
+        keys.append({"id": kid, "pubkey": pub, "added_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "added_by": caller_name})
+        pcfg["keys"] = keys
+        save_policy(policy, policy_path=policy_path)
+        if not dry_env:
+            write_authorized_keys_for_principal(target, pcfg, auth_dir=auth_dir)
+        return {"ok": True, "principal": target, "keyId": kid}, target
+
+    if action == "key.remove":
+        if not has_perm(caller_cfg, "key.remove"):
+            raise PermissionError("Missing permission key.remove")
+        target = str(params.get("principal") or caller_name).strip().lower()
+        pcfg = (policy.get("principals") or {}).get(target)
+        if not pcfg:
+            raise ValueError(f"Unknown principal '{target}'")
+        if caller_cfg.get("role") != "admin" and target != caller_name and pcfg.get("created_by") != caller_name:
+            raise PermissionError(f"Cannot remove key from '{target}'")
+        kid = str(params.get("keyId") or "").strip()
+        before = len(pcfg.get("keys") or [])
+        pcfg["keys"] = [k for k in (pcfg.get("keys") or []) if k.get("id") != kid]
+        if len(pcfg["keys"]) == before:
+            return {"ok": False, "principal": target, "error": f"Key '{kid}' not found"}, target
+        save_policy(policy, policy_path=policy_path)
+        if not dry_env:
+            write_authorized_keys_for_principal(target, pcfg, auth_dir=auth_dir)
+        return {"ok": True, "principal": target, "removedKeyId": kid}, target
+
+    raise ValueError(f"Unknown RBAC action '{action}'")
+
+
+def name_list_target(names: list[str]) -> str:
+    return ",".join(names[:5]) if names else "none"
+
+
+def sync_seed_file(seed_file: Path, policy_path: Path = POLICY_PATH, auth_dir: Path = AUTH_KEYS_DIR):
+    seed_data = json.loads(seed_file.read_text(encoding="utf-8"))
+    policy = load_policy(policy_path)
+    principals = policy.setdefault("principals", {})
+
+    for pname, scfg in (seed_data.get("principals") or {}).items():
+        existing = principals.get(pname) or {}
+        existing_keys = {k["pubkey"]: k for k in (existing.get("keys") or []) if k.get("pubkey")}
+        seed_keys = scfg.get("keys") or []
+        merged_keys = []
+        seen_pubs = set()
+        for sk in seed_keys:
+            pub = sk["pubkey"].strip()
+            seen_pubs.add(pub)
+            merged_keys.append(sk)
+        for pub, ek in existing_keys.items():
+            if pub not in seen_pubs:
+                merged_keys.append(ek)
+
+        merged = dict(scfg)
+        merged["keys"] = merged_keys
+        merged["unix_user"] = scfg.get("unix_user") or f"deploy-{pname}"
+        merged["enabled"] = bool(scfg.get("enabled", True))
+        merged["created_by"] = scfg.get("created_by", "seed")
+        principals[pname] = merged
+
+    save_policy(policy, policy_path=policy_path)
+    sync_all_authorized_keys(policy, auth_dir=auth_dir)
+    return policy
+
+
+def main():
+    parser = argparse.ArgumentParser(description="holyWisp edge RBAC execution gate")
+    parser.add_argument("--principal", default=None)
+    parser.add_argument("--key-id", default=None)
+    parser.add_argument("--sync-seed", default=None)
+    args = parser.parse_args()
+
+    if args.sync_seed:
+        if os.geteuid() != 0 or os.environ.get("SUDO_USER", "") not in {"", "root"}:
+            print(json.dumps({"ok": False, "error": "--sync-seed requires direct root"}))
+            sys.exit(2)
+        sync_seed_file(Path(args.sync_seed))
+        print(json.dumps({"ok": True, "synced": True}))
+        return
+
+    policy = load_policy()
+    try:
+        caller_name, caller_cfg = resolve_caller_context(args.principal, policy)
+    except PermissionError as exc:
+        err = {"ok": False, "error": str(exc)}
+        print(json.dumps(err))
+        sys.exit(2)
+
+    orig_cmd = (os.environ.get("SSH_ORIGINAL_COMMAND") or "").strip()
+    if orig_cmd.startswith("deploy-tarball "):
+        site = orig_cmd.split(None, 1)[1].strip().replace(".conf", "")
+        if not SAFE_SITE_RE.match(site) or not has_perm(caller_cfg, "deploy.static") or not is_site_owned(caller_cfg, site, policy, creating=False):
+            append_audit(
+                "deploy.static",
+                site,
+                False,
+                "Denied deploy-tarball outside scope",
+                caller_name,
+                caller_cfg.get("role", "unknown"),
+                caller_cfg.get("unix_user", caller_name),
+                args.key_id,
+            )
+            print(json.dumps({"ok": False, "error": f"Access denied for static deploy to '{site}'"}))
+            sys.exit(2)
+        rel_dir = STATIC_ROOT_BASE / site / "releases"
+        rel_dir.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.run([DEPLOY_GATE_BIN, site], stdin=sys.stdin.buffer, timeout=120)
+        append_audit(
+            "deploy.static",
+            site,
+            proc.returncode == 0,
+            f"deploy-tarball exit={proc.returncode}",
+            caller_name,
+            caller_cfg.get("role", "unknown"),
+            caller_cfg.get("unix_user", caller_name),
+            args.key_id,
+        )
+        sys.exit(proc.returncode)
+
+    if orig_cmd and orig_cmd != "rbac-rpc":
+        append_audit(
+            "ssh.denied",
+            orig_cmd[:120],
+            False,
+            f"Rejected unexpected SSH command: {orig_cmd[:120]}",
+            caller_name,
+            caller_cfg.get("role", "unknown"),
+            caller_cfg.get("unix_user", caller_name),
+            args.key_id,
+        )
+        print(json.dumps({"ok": False, "error": "Interactive shells and arbitrary commands are disabled."}))
+        sys.exit(2)
+
+    raw = sys.stdin.read(512 * 1024)
+    try:
+        req = json.loads(raw or "{}")
+    except json.JSONDecodeError as exc:
+        print(json.dumps({"ok": False, "error": f"Invalid JSON request: {exc}"}))
+        sys.exit(1)
+
+    client_meta = req.get("client") if isinstance(req, dict) else None
+    action = str((req or {}).get("action") or "unknown")
+    target = None
+    try:
+        resp, target = handle_rpc(req, caller_name, caller_cfg, policy)
+        append_audit(
+            action,
+            target,
+            bool(resp.get("ok")),
+            resp.get("error") or f"{action} ok",
+            caller_name,
+            caller_cfg.get("role", "unknown"),
+            caller_cfg.get("unix_user", caller_name),
+            args.key_id,
+            client=client_meta,
+        )
+        print(json.dumps(resp))
+        sys.exit(0 if resp.get("ok") else 1)
+    except Exception as exc:
+        append_audit(
+            action,
+            target,
+            False,
+            str(exc),
+            caller_name,
+            caller_cfg.get("role", "unknown"),
+            caller_cfg.get("unix_user", caller_name),
+            args.key_id,
+            client=client_meta,
+        )
+        print(json.dumps({"ok": False, "action": action, "error": str(exc)}))
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

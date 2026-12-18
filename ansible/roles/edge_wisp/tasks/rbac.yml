@@ -1,0 +1,85 @@
+---
+# Tiered holyWisp RBAC gate on edge (/usr/local/sbin/holywisp-rbac-exec).
+# Maps admin (root on edge), tenant_admin (delegation + site CRUD), and tenant
+# principals onto forced-command deploy-* Unix accounts under /etc/ssh/authorized_keys.d/.
+
+- name: Ensure holywisp-rbac group exists
+  ansible.builtin.group:
+    name: holywisp-rbac
+    system: true
+    state: present
+
+- name: Install /usr/local/sbin/holywisp-rbac-exec
+  ansible.builtin.copy:
+    src: holywisp-rbac-exec
+    dest: /usr/local/sbin/holywisp-rbac-exec
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure passwordless sudo rule for holywisp-rbac principals
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/holywisp-rbac
+    content: |
+      Defaults:%holywisp-rbac env_keep += "SSH_ORIGINAL_COMMAND SSH_CONNECTION SSH_CLIENT"
+      %holywisp-rbac ALL=(root) NOPASSWD: /usr/local/sbin/holywisp-rbac-exec *
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "/usr/sbin/visudo -cf %s"
+
+- name: Ensure /etc/ssh/authorized_keys.d exists
+  ansible.builtin.file:
+    path: /etc/ssh/authorized_keys.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure sshd forced-key lookup and hardening for holywisp-rbac group
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/95-holywisp-rbac.conf
+    content: |
+      Match Group holywisp-rbac
+          AuthorizedKeysFile /etc/ssh/authorized_keys.d/%u
+          AllowTcpForwarding no
+          X11Forwarding no
+          AllowAgentForwarding no
+          PermitTTY no
+      Match all
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "/usr/sbin/sshd -t -f %s"
+  register: holywisp_rbac_sshd_cfg
+
+- name: Reload ssh service when holywisp-rbac sshd config changes # noqa: no-handler
+  ansible.builtin.systemd:
+    name: ssh
+    state: reloaded
+  when: holywisp_rbac_sshd_cfg.changed and not ansible_check_mode
+
+- name: Ensure /srv/edge-sites root exists for tenant static deployments
+  ansible.builtin.file:
+    path: /srv/edge-sites
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Render /etc/holywisp/rbac.seed.json
+  ansible.builtin.copy:
+    dest: "{{ holywisp_conf_dir }}/rbac.seed.json"
+    content: "{{ {'principals': holywisp_rbac_seed_principals} | to_nice_json }}\n"
+    owner: root
+    group: "{{ edge_wisp_user }}"
+    mode: "0640"
+  diff: false
+  no_log: true
+
+- name: Sync RBAC seed policy and authorized_keys.d without clobbering delegated sub-users
+  ansible.builtin.command: >-
+    /usr/local/sbin/holywisp-rbac-exec --sync-seed {{ holywisp_conf_dir | quote }}/rbac.seed.json
+  changed_when: false
+  no_log: true
+  when: not ansible_check_mode

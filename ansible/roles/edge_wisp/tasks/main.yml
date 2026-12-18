@@ -340,3 +340,7 @@
 - name: Provision per-service scoped CI deploy gates
   ansible.builtin.import_tasks: deploy_gates.yml
   when: holywisp_deploy_sites | length > 0
+
+- name: Provision tiered holyWisp RBAC execution gate
+  ansible.builtin.import_tasks: rbac.yml
+  when: holywisp_rbac_enabled | default(false) | bool

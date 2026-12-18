@@ -1,0 +1,35 @@
+# Tenant WireGuard peer isolation on edge (roles/edge_wireguard).
+# Restricts scoped tenant wgop peers (such as rhw and carbon) to SSH into the edge RBAC gate
+# and LAN traffic strictly toward their own Proxmox guest IP.
+
+table inet edge_tenant_isolation
+delete table inet edge_tenant_isolation
+table inet edge_tenant_isolation {
+	chain input {
+		type filter hook input priority 0; policy accept;
+{% for peer in edge_wgop_isolated_peers | default([]) %}
+		# {{ peer.name }}: allow SSH (RBAC gate) and ICMP; drop other edge host ports.
+		iifname "{{ edge_wgop_interface }}" ip saddr {{ peer.ip4 }} tcp dport 22 accept
+		iifname "{{ edge_wgop_interface }}" ip saddr {{ peer.ip4 }} icmp type echo-request accept
+		iifname "{{ edge_wgop_interface }}" ip saddr {{ peer.ip4 }} drop
+{% if peer.ip6 is defined and peer.ip6 | length > 0 %}
+		iifname "{{ edge_wgop_interface }}" ip6 saddr {{ peer.ip6 }} drop
+{% endif %}
+{% endfor %}
+	}
+
+	chain forward {
+		type filter hook forward priority 0; policy accept;
+{% for peer in edge_wgop_isolated_peers | default([]) %}
+		# {{ peer.name }}: forward strictly to owned guest IP(s); block all other LAN/subnet targets.
+{% for dest in peer.allow_daddr4 | default([]) %}
+		iifname "{{ edge_wgop_interface }}" ip saddr {{ peer.ip4 }} ip daddr {{ dest }} accept
+{% endfor %}
+		iifname "{{ edge_wgop_interface }}" ip saddr {{ peer.ip4 }} ct state established,related accept
+		iifname "{{ edge_wgop_interface }}" ip saddr {{ peer.ip4 }} drop
+{% if peer.ip6 is defined and peer.ip6 | length > 0 %}
+		iifname "{{ edge_wgop_interface }}" ip6 saddr {{ peer.ip6 }} drop
+{% endif %}
+{% endfor %}
+	}
+}

@@ -24,6 +24,36 @@
     mode: "0644"
   register: edge_wg_fwd_nft
 
+- name: Render tenant WireGuard peer isolation nftables drop-in
+  ansible.builtin.template:
+    src: tenant-isolation.nft.j2
+    dest: /etc/nftables.d/75-tenant-isolation.nft
+    owner: root
+    group: root
+    mode: "0644"
+  register: edge_wg_tenant_nft
+  when: edge_wgop_isolated_peers | default([]) | length > 0
+
+- name: Validate and load tenant WireGuard isolation table
+  when:
+    - edge_wgop_isolated_peers | default([]) | length > 0
+    - not ansible_check_mode
+  block:
+    - name: Validate 75-tenant-isolation.nft syntax
+      ansible.builtin.command: nft -c -f /etc/nftables.d/75-tenant-isolation.nft
+      changed_when: false
+
+    - name: Apply 75-tenant-isolation.nft table
+      ansible.builtin.command: nft -f /etc/nftables.d/75-tenant-isolation.nft
+      when: edge_wg_tenant_nft.changed
+
+    - name: Ensure /etc/nftables.conf includes 75-tenant-isolation.nft on edge
+      ansible.builtin.lineinfile:
+        path: /etc/nftables.conf
+        line: 'include "/etc/nftables.d/75-tenant-isolation.nft"'
+        state: present
+      when: not (edge_firewall_manage | default(true) | bool)
+
 - name: Detect forwarding changes
   ansible.builtin.set_fact:
     edge_fwd_changed: >-
