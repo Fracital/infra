@@ -134,6 +134,16 @@
   changed_when: false
   check_mode: false
 
+# holywisp -t/-T and --check-config run as root above and can leave state files such as
+# /var/lib/holywisp/wispbaby-history.bin root-owned; fix ownership after all root checks.
+- name: Ensure /var/lib/holywisp contents are owned by {{ edge_wisp_user }}
+  ansible.builtin.file:
+    path: /var/lib/holywisp
+    state: directory
+    owner: "{{ edge_wisp_user }}"
+    group: "{{ edge_wisp_user }}"
+    recurse: true
+
 # Kernel-mode WARP: the router would mark clean dials for tunnels that don't exist (its
 # probes would fail and every clean stream go direct). The warp tag sets them up first.
 - name: Kernel-mode WARP tunnels exist before the router is pointed at them
