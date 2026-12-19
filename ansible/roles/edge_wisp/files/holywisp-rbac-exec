@@ -658,15 +658,18 @@ def reload_holywisp_service():
     )
     if proc.returncode != 0:
         return {"ok": False, "error": (proc.stderr or proc.stdout or "reload failed").strip()}
-    chk = subprocess.run(
-        ["systemctl", "is-active", "--quiet", SERVICE_UNIT],
-        capture_output=True,
-        text=True,
-        timeout=5,
-    )
-    if chk.returncode != 0:
-        return {"ok": False, "error": f"{SERVICE_UNIT} is not active after reload"}
-    return {"ok": True}
+    # Poll briefly so systemd finishes signaling and reloading before failing on a transient race.
+    for _ in range(10):
+        chk = subprocess.run(
+            ["systemctl", "is-active", "--quiet", SERVICE_UNIT],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if chk.returncode == 0:
+            return {"ok": True}
+        time.sleep(0.2)
+    return {"ok": False, "error": f"{SERVICE_UNIT} is not active after reload"}
 
 
 def ensure_unix_principal_user(unix_user: str):
@@ -1159,10 +1162,11 @@ def handle_rpc(
             return {"ok": True, "dryRun": True, "site": site, "content": content}, site
 
         prev = avail_dir / f"{site}.conf.prev"
+        ep = enabled_dir / f"{site}.conf"
+        was_enabled = ep.exists() or ep.is_symlink()
         if existed:
             shutil.copy2(ap, prev)
         atomic_write(ap, content, mode=0o640, group_name="abulxt-wisp")
-        ep = enabled_dir / f"{site}.conf"
         if enable:
             if ep.exists() or ep.is_symlink():
                 ep.unlink()
@@ -1173,9 +1177,141 @@ def handle_rpc(
         if not dry_env and reload_flag:
             rel_res = reload_holywisp_service()
             if not rel_res["ok"]:
-                return {"ok": False, "site": site, "error": rel_res["error"]}, site
+                if existed and prev.exists():
+                    shutil.copy2(prev, ap)
+                    os.chmod(ap, 0o640)
+                    if was_enabled:
+                        if ep.exists() or ep.is_symlink():
+                            ep.unlink()
+                        ep.symlink_to(ap)
+                    elif ep.exists() or ep.is_symlink():
+                        ep.unlink()
+                elif not existed:
+                    if ep.exists() or ep.is_symlink():
+                        ep.unlink()
+                    if ap.exists():
+                        ap.unlink()
+                subprocess.run(["systemctl", "kill", "-s", "HUP", SERVICE_UNIT], capture_output=True, text=True, timeout=10)
+                return {"ok": False, "site": site, "rolledBack": True, "error": rel_res["error"]}, site
 
         return {"ok": True, "site": site, "enabled": bool(enable), "reloaded": bool(reload_flag)}, site
+
+    if action == "site.edit":
+        if not has_perm(caller_cfg, "site.update"):
+            raise PermissionError("Missing permission site.update")
+        site = str(params.get("site") or "").replace(".conf", "")
+        if not SAFE_SITE_RE.match(site):
+            raise ValueError(f"Invalid site '{site}'")
+        if not is_site_owned(caller_cfg, site, policy, creating=False):
+            raise PermissionError(f"Access denied for site '{site}'")
+        ap = avail_dir / f"{site}.conf"
+        if not ap.exists():
+            return {"ok": False, "site": site, "error": f"Site '{site}' does not exist"}, site
+        edits = params.get("edits")
+        if not isinstance(edits, list) or not edits:
+            raise ValueError("Provide a non-empty `edits` array of {target, replacement} objects.")
+        content = ap.read_text(encoding="utf-8", errors="replace")
+        for idx, ed in enumerate(edits):
+            if not isinstance(ed, dict):
+                raise ValueError(f"Invalid edit at index {idx}.")
+            target_str = ed.get("target")
+            replacement_str = ed.get("replacement")
+            if not isinstance(target_str, str) or not target_str or not isinstance(replacement_str, str):
+                raise ValueError(f"Edit at index {idx} requires non-empty `target` and string `replacement`.")
+            if target_str not in content:
+                return {
+                    "ok": False,
+                    "site": site,
+                    "error": f"Target text not found in {site}.conf for edit[{idx}]: {target_str[:80]}",
+                }, site
+            content = content.replace(target_str, replacement_str)
+        ep = enabled_dir / f"{site}.conf"
+        enable_state = ep.exists() or ep.is_symlink()
+        upsert_resp, _ = handle_rpc(
+            {
+                "action": "site.upsert",
+                "params": {
+                    "site": site,
+                    "content": content,
+                    "enable": enable_state,
+                    "reload": params.get("reload", True),
+                    "dryRun": bool(params.get("dryRun")),
+                },
+            },
+            caller_name,
+            caller_cfg,
+            policy,
+            policy_path=policy_path,
+            conf_dir=conf_dir,
+            auth_dir=auth_dir,
+            holywisp_bin=holywisp_bin,
+            dry_env=dry_env,
+        )
+        return upsert_resp, site
+
+    if action == "site.rollback":
+        if not has_perm(caller_cfg, "site.update"):
+            raise PermissionError("Missing permission site.update")
+        site = str(params.get("site") or "").replace(".conf", "")
+        if not SAFE_SITE_RE.match(site):
+            raise ValueError(f"Invalid site '{site}'")
+        if not is_site_owned(caller_cfg, site, policy, creating=False):
+            raise PermissionError(f"Access denied for site '{site}'")
+        ap = avail_dir / f"{site}.conf"
+        prev = avail_dir / f"{site}.conf.prev"
+        if not prev.exists():
+            return {"ok": False, "site": site, "error": f"No previous backup found for site '{site}'"}, site
+        prev_content = prev.read_text(encoding="utf-8", errors="replace")
+        if caller_cfg.get("role") != "admin":
+            validate_tenant_site_config(prev_content, caller_name, caller_cfg, site, policy, conf_dir=conf_dir)
+        ep = enabled_dir / f"{site}.conf"
+        enable_state = ep.exists() or ep.is_symlink()
+        reload_flag = params.get("reload", True)
+        if not dry_env:
+            val = validate_with_holywisp(site, prev_content, enable_state, conf_dir=conf_dir, holywisp_bin=holywisp_bin)
+            if not val["ok"]:
+                return {"ok": False, "site": site, "error": val["error"]}, site
+        atomic_write(ap, prev_content, mode=0o640, group_name="abulxt-wisp")
+        if not dry_env and reload_flag:
+            rel_res = reload_holywisp_service()
+            if not rel_res["ok"]:
+                return {"ok": False, "site": site, "error": rel_res["error"]}, site
+        return {"ok": True, "site": site, "rolledBack": True, "reloaded": bool(reload_flag)}, site
+
+    if action == "site.restart":
+        if not has_perm(caller_cfg, "edge.reload"):
+            raise PermissionError("Missing permission edge.reload")
+        site = str(params.get("site") or "").replace(".conf", "").strip()
+        if site:
+            if not SAFE_SITE_RE.match(site):
+                raise ValueError(f"Invalid site '{site}'")
+            if not is_site_owned(caller_cfg, site, policy, creating=False):
+                raise PermissionError(f"Access denied for site '{site}'")
+            ap = avail_dir / f"{site}.conf"
+            if not ap.exists():
+                return {"ok": False, "site": site, "error": f"Site '{site}' does not exist"}, site
+            if not dry_env:
+                ep = enabled_dir / f"{site}.conf"
+                content = ap.read_text(encoding="utf-8", errors="replace")
+                val = validate_with_holywisp(
+                    site,
+                    content,
+                    ep.exists() or ep.is_symlink(),
+                    conf_dir=conf_dir,
+                    holywisp_bin=holywisp_bin,
+                )
+                if not val["ok"]:
+                    return {"ok": False, "site": site, "error": val["error"]}, site
+        if dry_env:
+            return {"ok": True, "site": site or None, "reloaded": True, "mode": "graceful-hup"}, site or "edge"
+        rel_res = reload_holywisp_service()
+        return {
+            "ok": rel_res["ok"],
+            "site": site or None,
+            "reloaded": rel_res["ok"],
+            "mode": "graceful-hup",
+            "error": rel_res.get("error"),
+        }, site or "edge"
 
     if action == "site.delete":
         if not has_perm(caller_cfg, "site.delete"):
@@ -1843,8 +1979,16 @@ def main():
             )
             print(json.dumps({"ok": False, "error": f"Access denied for static deploy to '{site}'"}))
             sys.exit(2)
-        rel_dir = STATIC_ROOT_BASE / site / "releases"
+        site_base = STATIC_ROOT_BASE / site
+        rel_dir = site_base / "releases"
         rel_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            gid = grp.getgrnam("abulxt-wisp").gr_gid
+            for d in (site_base, rel_dir):
+                os.chown(d, 0, gid)
+                os.chmod(d, 0o750)
+        except (KeyError, PermissionError):
+            pass
         proc = subprocess.run([DEPLOY_GATE_BIN, site], stdin=sys.stdin.buffer, timeout=120)
         append_audit(
             "deploy.static",
