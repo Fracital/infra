@@ -15,6 +15,14 @@
     reload: true
   register: edge_wg_sysctl
 
+- name: Enable IPv6 forwarding
+  ansible.posix.sysctl:
+    name: net.ipv6.conf.all.forwarding
+    value: "1"
+    sysctl_file: /etc/sysctl.d/90-edge-wireguard.conf
+    reload: true
+  register: edge_wg_sysctl_v6
+
 - name: Render the VPN forward/masquerade nftables drop-in
   ansible.builtin.template:
     src: wireguard-fwd.nft.j2

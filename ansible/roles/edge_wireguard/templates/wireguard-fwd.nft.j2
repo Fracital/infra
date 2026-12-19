@@ -37,3 +37,16 @@ table ip edge_wireguard_nat {
 		ip saddr 172.16.5.0/24 oifname "{{ edge_mull_interface }}" masquerade
 	}
 }
+
+table ip6 edge_wireguard_nat6
+delete table ip6 edge_wireguard_nat6
+table ip6 edge_wireguard_nat6 {
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		# Operator clients leaving to the LAN over IPv6.
+		ip6 saddr {{ edge_wgop_subnet_v6 }} oifname "eth0" masquerade
+		# Operator and exit clients leaving to Mullvad over IPv6.
+		ip6 saddr {{ edge_wgop_subnet_v6 }} oifname "{{ edge_mull_interface }}" masquerade
+		ip6 saddr {{ edge_wgexit_subnet_v6 }} oifname "{{ edge_mull_interface }}" masquerade
+	}
+}

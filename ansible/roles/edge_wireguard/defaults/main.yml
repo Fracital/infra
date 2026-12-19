@@ -24,6 +24,7 @@ edge_wgop_listen_port: 51820
 edge_wgop_address: "172.16.8.1/24"
 edge_wgop_address_v6: "fd4a:67bb:666b::1/64"
 edge_wgop_subnet: "172.16.8.0/24"
+edge_wgop_subnet_v6: "fd4a:67bb:666b::/64"
 
 # MTU for the operator tunnel (matches wg CT 200's wg0.conf).
 edge_wgop_mtu: 1360
@@ -96,6 +97,7 @@ edge_wgexit_listen_port: 51821
 edge_wgexit_address: "172.16.6.1/24"
 edge_wgexit_address_v6: "fd0d:1a36:05d4::1/64"
 edge_wgexit_subnet: "172.16.6.0/24"
+edge_wgexit_subnet_v6: "fd0d:1a36:05d4::/64"
 
 # Secret: mull's existing exit-server private key.
 # edge_wgexit_private_key: set in secrets

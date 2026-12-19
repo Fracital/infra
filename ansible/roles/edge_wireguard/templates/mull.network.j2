@@ -35,6 +35,20 @@ FirewallMark={{ edge_mull_mark | int }}
 Table={{ edge_mull_table | int }}
 Priority={{ edge_mull_table | int }}
 
+{% if edge_mull_address_v6 is defined and edge_mull_address_v6 | length > 0 %}
+[RoutingPolicyRule]
+Family=ipv6
+FirewallMark={{ edge_mull_mark | int }}
+Table={{ edge_mull_table | int }}
+Priority={{ edge_mull_table | int }}
+
+[RoutingPolicyRule]
+Family=ipv6
+From={{ edge_wgexit_subnet_v6 }}
+Table={{ edge_mull_table | int }}
+Priority={{ edge_mull_table | int + 1 }}
+
+{% endif %}
 # Mullvad-exit clients ({{ edge_wgexit_subnet }}) use Mullvad.
 [RoutingPolicyRule]
 From={{ edge_wgexit_subnet }}
