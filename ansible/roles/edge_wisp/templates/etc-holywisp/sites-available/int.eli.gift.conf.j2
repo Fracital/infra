@@ -5,28 +5,41 @@
 # To expose an individual site publicly, override its server block with `allow all;`.
 
 {% set int_services = [
-  {'sub': 'holywisp',     'host': 'holywisp.fracit.al'},
-  {'sub': 'wispbaby',     'host': 'wisp.baby'},
-  {'sub': 'fracital',     'host': 'fracit.al'},
-  {'sub': 'stomp',        'host': 'stomp.fracit.al'},
-  {'sub': 'vibeos',       'host': 'vibeos.fracit.al'},
-  {'sub': 'holyunb',      'host': 'holyunb.locker'},
-  {'sub': 'abstract',     'host': 'abstracteducation.loan'},
-  {'sub': 'vault',        'host': 'v.eli.gift'},
-  {'sub': 'kewl',         'host': 'k.eli.gift'},
-  {'sub': 'krunk',        'host': 'krunk.io'},
-  {'sub': 'kru',          'host': 'kru.eli.gift'},
-  {'sub': 'pages',        'host': 'pages.eli.gift'},
-  {'sub': 'fg',           'host': 'fg.fracit.al'},
-  {'sub': 'snooty',       'host': 'snootyrecords.fracit.al'},
-  {'sub': 'systemya',     'host': 'systemya.fracit.al'},
-  {'sub': 'achroma',      'host': 'achromaon.top'},
-  {'sub': 'blockshooter', 'host': 'blockshooter.io'},
+  {'sub': 'holywisp',      'host': 'holywisp.fracit.al'},
+  {'sub': 'wispbaby',      'host': 'wisp.baby'},
+  {'sub': 'fracital',      'host': 'fracit.al'},
+  {'sub': 'stomp',         'host': 'stomp.fracit.al',              'aliases': 'powermouse.int.eli.gift'},
+  {'sub': 'vibeos',        'host': 'vibeos.fracit.al'},
+  {'sub': 'holyunb',       'host': 'holyunb.locker'},
+  {'sub': 'abstract',      'host': 'abstracteducation.loan'},
+  {'sub': 'vault',         'host': 'v.eli.gift'},
+  {'sub': 'kewl',          'host': 'k.eli.gift'},
+  {'sub': 'krunk',         'host': 'krunk.io'},
+  {'sub': 'kru',           'host': 'kru.eli.gift'},
+  {'sub': 'pages',         'host': 'pages.eli.gift'},
+  {'sub': 'fg',            'host': 'fg.fracit.al',                 'aliases': 'flyinggorilla.int.eli.gift', 'public_url': 'https://pages.eli.gift/fg/'},
+  {'sub': 'pop',           'host': 'pages.eli.gift',               'aliases': 'poppytroppy.int.eli.gift',   'public_url': 'https://pages.eli.gift/pop/'},
+  {'sub': 'snooty',        'host': 'snootyrecords.fracit.al',      'aliases': 'snootyrecords.int.eli.gift'},
+  {'sub': 'systemya',      'host': 'systemya.fracit.al'},
+  {'sub': 'achroma',       'host': 'achromaon.top'},
+  {'sub': 'blockshooter',  'host': 'blockshooter.io'},
+  {'sub': 'mcpanel',       'host': 'mcpanel.abstracteducation.loan'},
+  {'sub': 'mc',            'host': 'mc.abstracteducation.loan'},
+  {'sub': 'mcnode',        'host': 'mcnode.abstracteducation.loan'},
+  {'sub': 'mail2',         'host': 'mail2.caan.edu'},
+  {'sub': 'coordinator',   'host': 'coordinator.krunk.io'},
+  {'sub': 'matchmaker',    'host': 'matchmaker.krunk.io'},
+  {'sub': 'play',          'host': 'play.krunk.io'},
+  {'sub': 'dl',            'host': 'dl.krunk.io'},
+  {'sub': 'krunker-party', 'host': 'krunker.party'},
 ] %}
 {% for svc in int_services %}
 server {
     listen 443;
-    server_name {{ svc.sub }}.int.eli.gift;
+    server_name {{ svc.sub }}.int.eli.gift{% if svc.aliases is defined %} {{ svc.aliases }}{% endif %};
+{% if svc.public_url is defined %}
+    # public-url: {{ svc.public_url }}
+{% endif %}
 
     allow 172.16.8.0/24;
     allow fd4a:67bb:666b::/64;
@@ -76,6 +89,7 @@ server {
 server {
     listen 443;
     server_name divide.int.eli.gift;
+    # public-url: https://divide.eli.gift/
 
     allow 172.16.8.0/24;
     allow fd4a:67bb:666b::/64;
@@ -119,7 +133,7 @@ server {
     }
 }
 
-# Catch-all for unmapped *.int.eli.gift hosts (private directory + dev sandbox hint).
+# Catch-all for unmapped *.int.eli.gift hosts (routes to devbox :3000).
 server {
     listen 443;
     server_name int.eli.gift *.int.eli.gift;
