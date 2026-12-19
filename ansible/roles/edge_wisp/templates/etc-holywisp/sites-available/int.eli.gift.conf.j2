@@ -1,0 +1,144 @@
+# Private-by-default wildcard subdomain mapping (*.int.eli.gift) -> public edge IP 91.199.82.174.
+# Cloudflare DNS: *.int.eli.gift A 91.199.82.174 (DNS-only / grey cloud), optional AAAA 2a03:90c0:32:1::49f.
+# Every server block below restricts access to wgop (172.16.8.0/24), divide LAN (172.16.5.0/24), and loopback.
+# Wisp clients are also blocked via block-host in /etc/abulxt/holywisp.conf and stream.c ACL guards.
+# To expose an individual site publicly, override its server block with `allow all;`.
+
+{% set int_services = [
+  {'sub': 'holywisp',     'host': 'holywisp.fracit.al'},
+  {'sub': 'wispbaby',     'host': 'wisp.baby'},
+  {'sub': 'fracital',     'host': 'fracit.al'},
+  {'sub': 'stomp',        'host': 'stomp.fracit.al'},
+  {'sub': 'vibeos',       'host': 'vibeos.fracit.al'},
+  {'sub': 'holyunb',      'host': 'holyunb.locker'},
+  {'sub': 'abstract',     'host': 'abstracteducation.loan'},
+  {'sub': 'vault',        'host': 'v.eli.gift'},
+  {'sub': 'kewl',         'host': 'k.eli.gift'},
+  {'sub': 'krunk',        'host': 'krunk.io'},
+  {'sub': 'kru',          'host': 'kru.eli.gift'},
+  {'sub': 'pages',        'host': 'pages.eli.gift'},
+  {'sub': 'fg',           'host': 'fg.fracit.al'},
+  {'sub': 'snooty',       'host': 'snootyrecords.fracit.al'},
+  {'sub': 'systemya',     'host': 'systemya.fracit.al'},
+  {'sub': 'achroma',      'host': 'achromaon.top'},
+  {'sub': 'blockshooter', 'host': 'blockshooter.io'},
+] %}
+{% for svc in int_services %}
+server {
+    listen 443;
+    server_name {{ svc.sub }}.int.eli.gift;
+
+    allow 172.16.8.0/24;
+    allow fd4a:67bb:666b::/64;
+    allow 172.16.5.0/24;
+    allow fd42:172:16:5::/64;
+    allow 127.0.0.1/8;
+    allow ::1/128;
+    deny all;
+
+    location / {
+        proxy_pass https://127.0.0.1:443;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_ssl_server_name on;
+        proxy_ssl_name {{ svc.host }};
+        proxy_set_header Host {{ svc.host }};
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+
+{% endfor %}
+server {
+    listen 443;
+    server_name splash.int.eli.gift;
+
+    allow 172.16.8.0/24;
+    allow fd4a:67bb:666b::/64;
+    allow 172.16.5.0/24;
+    allow fd42:172:16:5::/64;
+    allow 127.0.0.1/8;
+    allow ::1/128;
+    deny all;
+
+    location / {
+        proxy_pass http://172.16.5.223:4780;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host splash.internal;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+
+server {
+    listen 443;
+    server_name divide.int.eli.gift;
+
+    allow 172.16.8.0/24;
+    allow fd4a:67bb:666b::/64;
+    allow 172.16.5.0/24;
+    allow fd42:172:16:5::/64;
+    allow 127.0.0.1/8;
+    allow ::1/128;
+    deny all;
+
+    location / {
+        proxy_pass http://172.16.5.1:80;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host divide.eli.gift;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+
+server {
+    listen 443;
+    server_name dev.int.eli.gift;
+
+    allow 172.16.8.0/24;
+    allow fd4a:67bb:666b::/64;
+    allow 172.16.5.0/24;
+    allow fd42:172:16:5::/64;
+    allow 127.0.0.1/8;
+    allow ::1/128;
+    deny all;
+
+    location / {
+        proxy_pass http://172.16.5.218:3000;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+
+# Catch-all for unmapped *.int.eli.gift hosts (private directory + dev sandbox hint).
+server {
+    listen 443;
+    server_name int.eli.gift *.int.eli.gift;
+
+    allow 172.16.8.0/24;
+    allow fd4a:67bb:666b::/64;
+    allow 172.16.5.0/24;
+    allow fd42:172:16:5::/64;
+    allow 127.0.0.1/8;
+    allow ::1/128;
+    deny all;
+
+    location / {
+        proxy_pass http://172.16.5.218:3000;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}

@@ -202,7 +202,7 @@ holywisp_repo: https://github.com/Fracital/holyWisp.git
 # 2026-12-18 bumped to a6e1cc250697: latest Fracital/holyWisp master (requires abulxt-wisp ownership on /var/lib/holywisp).
 # 2026-12-18 bumped to 9bf53996a7c6: conn.c Next.js fix, 7-day log retention, PSI warnings, health ABI, wispbaby split-brain + partial buckets, and ACME backoff logging.
 # 2026-12-18 bumped to a6ea3b56df26: vibeos.fracit.al /wisp/ mount, staged vibeOS MCP deploy modes, SIGHUP app registry reload, and hw-v8 SQL NULL params.
-holywisp_ref: 7a3b1071c61730f402f732e8ccb1fc7f91f72d85
+holywisp_ref: 65e08dfec91fb692dee21b27ea7e1ab0d693fb00
 # Controller cache for both sources: built binaries, npm downloads, and the
 # per-host configs tasks/verify.yml checks.
 holywisp_build_dir: "{{ lookup('env', 'HOME') }}/.cache/abulxt/holywisp"
