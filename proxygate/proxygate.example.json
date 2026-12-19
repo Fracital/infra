@@ -1,0 +1,9 @@
+{
+	"api_base_url": "https://estrohelp.example",
+	"token_env": "ESTROHELP_API_KEY",
+	"socks5_host": "127.0.0.1",
+	"socks5_port": 1080,
+	"allowed_countries": ["us", "ca", "nl", "se"],
+	"cache_ttl_seconds": 300,
+	"cache_file": ""
+}

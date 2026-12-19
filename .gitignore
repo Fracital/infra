@@ -14,3 +14,4 @@ __pycache__/
 .venv/
 *.retry
 edge-wisp/c/build/
+proxygate/proxygate
