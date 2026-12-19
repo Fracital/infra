@@ -33,6 +33,9 @@ EnvironmentFile=-{{ holywisp_conf_dir }}/kewl.env
 EnvironmentFile=-{{ holywisp_conf_dir }}/vault.env
 RuntimeDirectory=holywisp
 RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+Environment=HOLYWISP_REUSEPORT_REPLACE=1
+Environment=HOLYWISP_READY_FILE=/run/holywisp/ready-{{ edge_wisp_slot | default('blue') }}.pid
 {% endif %}
 ExecStart={{ edge_wisp_dir }}/holywisp --config /etc/abulxt/holywisp.conf
 {% if holywisp_edge_layout | bool %}

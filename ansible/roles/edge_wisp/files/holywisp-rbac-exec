@@ -46,7 +46,26 @@ HOLYWISP_BIN = os.environ.get("HOLYWISP_BIN", "/usr/local/bin/holywisp")
 DEPLOY_GATE_BIN = os.environ.get("HOLYWISP_DEPLOY_GATE_BIN", "/usr/local/sbin/edge-site-deploy-gate")
 RBAC_EXEC_BIN = os.environ.get("HOLYWISP_RBAC_EXEC_BIN", "/usr/local/sbin/holywisp-rbac-exec")
 SERVICE_UNIT = os.environ.get("HOLYWISP_SERVICE_UNIT", "abulxt-edge-wisp.service")
+GREEN_SERVICE_UNIT = os.environ.get("HOLYWISP_GREEN_SERVICE_UNIT", "abulxt-edge-wisp-green.service")
 AUDIT_RETENTION_DAYS = 7
+
+
+def active_service_unit() -> str:
+    """Return whichever blue/green holywisp slot is currently active."""
+    for unit in (SERVICE_UNIT, GREEN_SERVICE_UNIT):
+        if unit == GREEN_SERVICE_UNIT and not Path(f"/etc/systemd/system/{unit}").exists():
+            continue
+        try:
+            chk = subprocess.run(
+                ["systemctl", "is-active", "--quiet", unit],
+                capture_output=True,
+                timeout=5,
+            )
+            if chk.returncode == 0:
+                return unit
+        except Exception:
+            pass
+    return SERVICE_UNIT
 
 SAFE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,47}$")
 SAFE_SITE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
@@ -650,8 +669,9 @@ def validate_with_holywisp(
 
 
 def reload_holywisp_service():
+    unit = active_service_unit()
     proc = subprocess.run(
-        ["systemctl", "kill", "-s", "HUP", SERVICE_UNIT],
+        ["systemctl", "kill", "-s", "HUP", unit],
         capture_output=True,
         text=True,
         timeout=10,
@@ -661,7 +681,7 @@ def reload_holywisp_service():
     # Poll briefly so systemd finishes signaling and reloading before failing on a transient race.
     for _ in range(10):
         chk = subprocess.run(
-            ["systemctl", "is-active", "--quiet", SERVICE_UNIT],
+            ["systemctl", "is-active", "--quiet", unit],
             capture_output=True,
             text=True,
             timeout=5,
@@ -669,7 +689,7 @@ def reload_holywisp_service():
         if chk.returncode == 0:
             return {"ok": True}
         time.sleep(0.2)
-    return {"ok": False, "error": f"{SERVICE_UNIT} is not active after reload"}
+    return {"ok": False, "error": f"{unit} is not active after reload"}
 
 
 def ensure_unix_principal_user(unix_user: str):
@@ -1191,7 +1211,7 @@ def handle_rpc(
                         ep.unlink()
                     if ap.exists():
                         ap.unlink()
-                subprocess.run(["systemctl", "kill", "-s", "HUP", SERVICE_UNIT], capture_output=True, text=True, timeout=10)
+                subprocess.run(["systemctl", "kill", "-s", "HUP", active_service_unit()], capture_output=True, text=True, timeout=10)
                 return {"ok": False, "site": site, "rolledBack": True, "error": rel_res["error"]}, site
 
         return {"ok": True, "site": site, "enabled": bool(enable), "reloaded": bool(reload_flag)}, site
@@ -1392,7 +1412,7 @@ def handle_rpc(
         if dry_env:
             return {"ok": True, "lines": []}, "logs"
         proc = subprocess.run(
-            ["journalctl", "-u", SERVICE_UNIT, "-n", str(nlines), "--no-pager", "-o", "short-iso"],
+            ["journalctl", "-u", active_service_unit(), "-n", str(nlines), "--no-pager", "-o", "short-iso"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -1414,7 +1434,7 @@ def handle_rpc(
         names = principal_existing_sites(caller_cfg, avail_dir)
         active = False
         if not dry_env:
-            chk = subprocess.run(["systemctl", "is-active", "--quiet", SERVICE_UNIT], capture_output=True)
+            chk = subprocess.run(["systemctl", "is-active", "--quiet", active_service_unit()], capture_output=True)
             active = chk.returncode == 0
         return {"ok": True, "serviceActive": active, "ownedSites": names}, "stats"
 

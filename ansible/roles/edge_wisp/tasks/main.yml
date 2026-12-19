@@ -197,10 +197,22 @@
   register: edge_wisp_units
   notify: restart edge wisp
 
+- name: Install green blue/green replacement unit
+  ansible.builtin.template:
+    src: abulxt-edge-wisp.service.j2
+    dest: /etc/systemd/system/abulxt-edge-wisp-green.service
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    edge_wisp_slot: green
+  when: holywisp_edge_layout | bool
+  register: edge_wisp_green_unit
+
 - name: Reload systemd when units change
   ansible.builtin.systemd:
     daemon_reload: true
-  when: edge_wisp_units.changed
+  when: edge_wisp_units.changed or (edge_wisp_green_unit.changed | default(false))
 
 # One-time hand-off from a hand-managed relay (amph's old npm wrapper
 # abulxt-wisp.service): it holds edge_wisp_port, so it must be down before the

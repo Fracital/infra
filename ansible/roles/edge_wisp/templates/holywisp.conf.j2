@@ -237,6 +237,7 @@ transparent-domain = {{ d }}
 # OpenResty-compatible site, upstream, and redis_ssl configuration loaded on startup and
 # hot-reloaded on SIGHUP (`holywisp -s reload`, `holywisp enable`/`disable`, `vendor-update`).
 nginx-config = {{ holywisp_nginx_config_path | default(holywisp_conf_dir ~ '/holywisp.conf') }}
+drain-timeout-s = {{ holywisp_drain_timeout_s | default(15) }}
 {% if holywisp_retire_openresty | default(false) | bool %}
 http-port = {{ holywisp_http_port | default(80) }}
 https-port = {{ holywisp_https_port | default(443) }}
