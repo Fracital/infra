@@ -572,6 +572,7 @@ holywisp_edge_sites:
   - vibeos.conf
   - kewl.conf
   - vault.conf
+  - ci.eli.gift.conf
   - edge-services.conf
 holywisp_enabled_sites: "{{ holywisp_edge_sites }}"
 holywisp_http_port: 80

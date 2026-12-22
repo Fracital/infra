@@ -58,7 +58,7 @@ authorization, like any other live host (AGENTS.md "Servers").
 | 172.16.5.79  | holy (CT 205)         | holyunb.locker site (website2 :8080), was VM 127                                                                                           |
 | 172.16.5.94  | kn (CT 203)           | stopped 2026-12-15 (`onboot: 0`); KrunkNative game servers moved onto edge (CT 201, 172.16.5.10)                                           |
 | 172.16.5.206 | fg (CT 206)           | Flying Gorilla game API (fg-api :8787) and Poptropica C server (poppytroppy-server :8788), from giftshop 2026-11-17                        |
-| 172.16.5.208 | ci (CT 208)           | all GitHub Actions runners: PR CI, builds and deploys (`docs/divide-ci-runner.md`)                                                         |
+| 172.16.5.208 | ci (CT 208)           | destroyed 2026-12-22; replaced by pure C11 `holywisp-ci.service` on devbox (`127.0.0.1:8790`), proxied via `https://ci.eli.gift/`          |
 | 172.16.5.217 | devbox (CT 218)       | development container; XRDP :3389 from vmbr1 only, no port forward; tcp 8317, 8318 to chat's cli-proxy-api                                 |
 | 172.16.5.65  | db (CT 219)           | production Postgres and Redis (`terp.db`: Postgres :5432, shared edge/linkroute Redis :6380)                                               |
 | 172.16.5.221 | kewl (CT 221)         | stopped 2026-12-16; kewl (`k.eli.gift`) moved onto edge holyWisp (`libhw_kewl.so` + `libhw_v8.so`) and PG/Redis moved to terp.db           |
@@ -86,7 +86,6 @@ Every guest's Proxmox tags follow one rainbow order (`tag-style: shape=full,orde
 | Guest             | Primary hex | Tags                                                                  |
 | ----------------- | ----------- | --------------------------------------------------------------------- |
 | edge (CT 201)     | `#ff1744`   | `holywisp` `wireguard` `in-dnat` `in-tunnel` `out-mullvad` `out-warp` |
-| ci (CT 208)       | `#ff6d00`   | `runners` `ci` `deploy`                                               |
 | amph (CT 213)     | `#ffd600`   | `abulxt` `origin` `in-edge` `out-mullvad`                             |
 | devbox (CT 218)   | `#00e676`   | `devbox` `dev` `xrdp`                                                 |
 | db (CT 219)       | `#00e5ff`   | `database` `postgres` `redis`                                         |
@@ -163,7 +162,6 @@ rebalancing them), VMs with `qm set --affinity`.
 | 11                     | kru (120), guca (117)                                                |
 | 27                     | terp (CT 216), holy (205), blockshooter (CT 202)                     |
 | 12-15, 28-31           | free since wispdev (CT 122) was destroyed on 2026-11-25              |
-| (none)                 | ci (CT 208), unpinned; pin prepared in `docs/divide-ci-runner.md`    |
 
 Re-pinned 2026-11-18 (about 23:23 UTC) after guests were resized: a raw
 `lxc.cgroup2.cpuset.cpus` overrides `cores` entirely (pvestatd skips the container and lxcfs
