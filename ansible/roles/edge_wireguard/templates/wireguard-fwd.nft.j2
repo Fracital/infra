@@ -25,6 +25,15 @@ add rule inet filter forward oifname "{{ edge_mull_interface }}" tcp flags syn t
 table ip edge_wireguard_nat
 delete table ip edge_wireguard_nat
 table ip edge_wireguard_nat {
+	chain prerouting {
+		type nat hook prerouting priority dstnat; policy accept;
+		# Hairpin public edge ports back to 172.16.5.10 for VPN clients (wgop/wgexit).
+		iifname { "{{ edge_wgop_interface }}", "{{ edge_wgexit_interface }}" } ip daddr 91.199.82.174 tcp dport { 53, 80, 443, 8080 } dnat to 172.16.5.10
+		iifname { "{{ edge_wgop_interface }}", "{{ edge_wgexit_interface }}" } ip daddr 91.199.82.174 udp dport { 53, 443 } dnat to 172.16.5.10
+		iifname { "{{ edge_wgop_interface }}", "{{ edge_wgexit_interface }}" } ip daddr 91.199.82.174 tcp dport 8443 dnat to 172.16.5.10
+		iifname { "{{ edge_wgop_interface }}", "{{ edge_wgexit_interface }}" } ip daddr 91.199.82.174 meta l4proto { tcp, udp } th dport { 21015-21026, 21115-21116 } dnat to 172.16.5.10
+	}
+
 	chain postrouting {
 		type nat hook postrouting priority srcnat; policy accept;
 		# Operator clients leaving to the LAN: masquerade so the fleet sees 172.16.5.10.
