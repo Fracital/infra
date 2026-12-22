@@ -1,11 +1,9 @@
 {
-  "steps": [
-    "prose"
-  ],
-  "defaultBranch": "main",
-  "autoShip": false,
-  "sandbox": true,
-  "commands": {
-    "prose": "node scripts/check-prose.mjs"
-  }
+	"steps": ["prose"],
+	"defaultBranch": "main",
+	"autoShip": false,
+	"sandbox": true,
+	"commands": {
+		"prose": "node scripts/check-prose.mjs"
+	}
 }
