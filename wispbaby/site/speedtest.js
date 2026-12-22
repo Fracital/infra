@@ -9,7 +9,7 @@
 //      workers, the ramp, 150 ms snapshots, stableMovingAverage(5), the stableDelta stopper,
 //      loaded and unloaded latency, retries and bad-server bookkeeping.
 //
-// The contract (options, events, server endpoints) is wispbaby/README.md.
+// The contract (options, events, server endpoints) is README.md.
 //
 //   import { createSpeedtest } from "./speedtest.js";
 //   const t = createSpeedtest({ mode, wispUrl, where, connections, duration, libcurlBase,
@@ -2206,7 +2206,21 @@ export function createSpeedtest(options = {}) {
 		const why = [];
 		for (let i = 0; i < tries; i++) {
 			if (i > 0) {
-				await new Promise((r) => setTimeout(r, WT_RETRY_GAP_MS));
+				await new Promise((r) => {
+					if (abort.signal.aborted) {
+						r();
+						return;
+					}
+					const onAbort = () => {
+						clearTimeout(t);
+						r();
+					};
+					const t = setTimeout(() => {
+						abort.signal.removeEventListener('abort', onAbort);
+						r();
+					}, WT_RETRY_GAP_MS);
+					abort.signal.addEventListener('abort', onAbort, { once: true });
+				});
 				if (stopped) return null;
 			}
 			const conn = connect();
