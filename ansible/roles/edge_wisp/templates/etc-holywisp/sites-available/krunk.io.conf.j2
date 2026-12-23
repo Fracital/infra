@@ -73,9 +73,7 @@ server {
 server {
     listen 443;
     server_name matchmaker.krunk.io matchmaker.krunker.party;
-    cors https://krunk.io;
-
-    add_header Access-Control-Allow-Credentials "true" always;
+    cors https://krunk.io https://www.krunk.io;
 
     location / {
         proxy_pass http://kn_matchmaker;
