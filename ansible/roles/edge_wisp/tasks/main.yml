@@ -209,6 +209,15 @@
   when: holywisp_edge_layout | bool
   register: edge_wisp_green_unit
 
+- name: Install hardened zero-downtime swap script
+  ansible.builtin.copy:
+    src: holywisp-zero-downtime-swap
+    dest: /usr/local/sbin/holywisp-zero-downtime-swap
+    owner: root
+    group: root
+    mode: "0755"
+  when: holywisp_edge_layout | bool
+
 - name: Reload systemd when units change
   ansible.builtin.systemd:
     daemon_reload: true

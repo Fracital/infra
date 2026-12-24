@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BLUE="abulxt-edge-wisp.service"
+GREEN="abulxt-edge-wisp-green.service"
+READY_BLUE="/run/holywisp/ready-blue.pid"
+READY_GREEN="/run/holywisp/ready-green.pid"
+PID_FILE="/run/holywisp/holywisp.pid"
+LOCK_FILE="/run/holywisp/swap.lock"
+LAST_SWAP_FILE="/run/holywisp/last-swap-ts"
+SWAP_OK=0
+
+mkdir -p /run/holywisp
+exec 200>"$LOCK_FILE"
+if ! flock -w 120 200; then
+  echo "error: timed out waiting for swap lock $LOCK_FILE" >&2
+  exit 1
+fi
+
+is_unit_ready() {
+  local unit="$1" ready_file="$2"
+  systemctl is-active --quiet "$unit" || return 1
+  local mpid
+  mpid="$(systemctl show -p MainPID --value "$unit" 2>/dev/null || echo 0)"
+  [ "$mpid" -gt 0 ] 2>/dev/null && kill -0 "$mpid" 2>/dev/null || return 1
+  [ -s "$ready_file" ] && [ "$(cat "$ready_file" 2>/dev/null || true)" = "$mpid" ] || return 1
+  ss -tlnp 2>/dev/null | grep -E ":443 " | grep -q "pid=${mpid},"
+}
+
+ensure_single_slot() {
+  local blue_up=0 green_up=0
+  systemctl is-active --quiet "$BLUE" && blue_up=1 || true
+  systemctl is-active --quiet "$GREEN" && green_up=1 || true
+  if [ "$blue_up" -eq 1 ] && [ "$green_up" -eq 1 ]; then
+    if is_unit_ready "$BLUE" "$READY_BLUE"; then
+      echo "[swap] cleanup: both slots active, blue is ready -> stopping stale green ($GREEN)" >&2
+      systemctl stop "$GREEN" || true
+    elif is_unit_ready "$GREEN" "$READY_GREEN"; then
+      echo "[swap] cleanup: both slots active, green is ready -> stopping unready blue ($BLUE)" >&2
+      systemctl stop "$BLUE" || true
+    fi
+  fi
+}
+
+cleanup() {
+  local rc=$?
+  trap - EXIT INT TERM HUP
+  if [ "$SWAP_OK" -ne 1 ]; then
+    ensure_single_slot
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT INT TERM HUP
+
+COOLDOWN_S="${HW_SWAP_COOLDOWN_S:-120}"
+if [ "${HW_SWAP_FORCE:-0}" != "1" ] && [ "$COOLDOWN_S" -gt 0 ] && [ -s "$LAST_SWAP_FILE" ]; then
+  NOW_S="$(date +%s)"
+  LAST_S="$(cat "$LAST_SWAP_FILE" 2>/dev/null || echo 0)"
+  if [ "$LAST_S" -gt 0 ] 2>/dev/null; then
+    ELAPSED=$(( NOW_S - LAST_S ))
+    if [ "$ELAPSED" -ge 0 ] && [ "$ELAPSED" -lt "$COOLDOWN_S" ]; then
+      REMAIN=$(( COOLDOWN_S - ELAPSED ))
+      echo "[swap] error: swap cooldown active (${ELAPSED}s since last swap, wait ${REMAIN}s or set HW_SWAP_FORCE=1)" >&2
+      SWAP_OK=1
+      exit 75
+    fi
+  fi
+fi
+
+# Reconcile any leftover dual-slot state from a prior interrupted swap.
+ensure_single_slot
+
+echo "[swap] validating /etc/holywisp/holywisp.conf..."
+HOLYWISP_CHECK_TIMEOUT_S=60 /opt/abulxt-wisp/holywisp -t --nginx-config /etc/holywisp/holywisp.conf
+
+wait_ready() {
+  local unit="$1" ready_file="$2" timeout_s="${3:-60}"
+  local deadline=$(( $(date +%s) + timeout_s ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    if is_unit_ready "$unit" "$ready_file"; then
+      local mpid
+      mpid="$(systemctl show -p MainPID --value "$unit" 2>/dev/null || echo 0)"
+      echo "[swap] $unit ready (pid=$mpid)"
+      return 0
+    fi
+    sleep 0.25
+  done
+  echo "[swap] error: $unit did not become ready within ${timeout_s}s" >&2
+  return 1
+}
+
+if systemctl is-active --quiet "$BLUE"; then
+  echo "[swap] starting green bridge ($GREEN)..."
+  rm -f "$READY_GREEN"
+  systemctl start "$GREEN"
+  if ! wait_ready "$GREEN" "$READY_GREEN" 60; then
+    echo "[swap] aborting: stopping failed green, blue stays live" >&2
+    systemctl stop "$GREEN" || true
+    exit 1
+  fi
+  echo "[swap] stopping old blue ($BLUE) while green serves traffic..."
+  systemctl stop "$BLUE"
+fi
+
+echo "[swap] starting new blue ($BLUE)..."
+rm -f "$READY_BLUE"
+systemctl start "$BLUE"
+if ! wait_ready "$BLUE" "$READY_BLUE" 60; then
+  echo "[swap] error: new blue failed; leaving green running for zero downtime" >&2
+  exit 1
+fi
+
+BLUE_PID="$(systemctl show -p MainPID --value "$BLUE" 2>/dev/null || echo 0)"
+echo "$BLUE_PID" > "$PID_FILE"
+chmod 0644 "$PID_FILE"
+
+if systemctl is-active --quiet "$GREEN"; then
+  echo "[swap] stopping green bridge ($GREEN)..."
+  systemctl stop "$GREEN" || true
+fi
+
+# Post-condition: green must be down and only BLUE_PID may own :443 listeners.
+if systemctl is-active --quiet "$GREEN"; then
+  echo "[swap] error: post-condition failed: $GREEN is still active" >&2
+  exit 1
+fi
+OTHER_PIDS="$(ss -tlnp 2>/dev/null | grep -E ":443 " | grep -oE "pid=[0-9]+" | sort -u | grep -v "^pid=${BLUE_PID}$" || true)"
+if [ -n "$OTHER_PIDS" ]; then
+  echo "[swap] error: post-condition failed: extra :443 listeners present: $OTHER_PIDS" >&2
+  exit 1
+fi
+
+date +%s > "$LAST_SWAP_FILE"
+SWAP_OK=1
+echo "[swap] OK: zero-downtime swap complete (blue pid=$BLUE_PID, single slot verified)"
