@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+TAG="holywisp-edge-watchdog"
+BLUE="abulxt-edge-wisp.service"
+GREEN="abulxt-edge-wisp-green.service"
+SWAP_BIN="/usr/local/sbin/holywisp-zero-downtime-swap"
+HEALTH_URL="{{ 'https://127.0.0.1:443/health' if (holywisp_retire_openresty | default(false) | bool) else ('http://127.0.0.1:' ~ (edge_wisp_port | string) ~ '/health') }}"
+
+COOLDOWN_FILE="/run/holywisp-edge-watchdog.cooldown"
+FAIL_FILE="/run/holywisp-edge-watchdog.fail"
+COOLDOWN_S=300
+RSS_SWAP_MB=11000
+MEMAVAIL_PRESSURE_MB=3072
+RSS_PRESSURE_MB=6144
+MEMAVAIL_LOG_MB=4096
+ORPHAN_MIN_AGE_S=60
+FAIL_THRESHOLD=2
+
+log() {
+  logger -t "$TAG" -- "$*"
+}
+
+get_mainpid() {
+  local unit="$1"
+  systemctl show -p MainPID --value "$unit" 2>/dev/null || echo 0
+}
+
+get_rss_mb() {
+  local pid="$1"
+  if [ -r "/proc/${pid}/status" ]; then
+    awk '/^VmRSS:/ { printf "%d\n", $2 / 1024; found=1 } END { if (!found) print 0 }' "/proc/${pid}/status"
+  else
+    echo 0
+  fi
+}
+
+get_mem_avail_mb() {
+  awk '/^MemAvailable:/ { printf "%d\n", $2 / 1024; found=1 } END { if (!found) print 0 }' /proc/meminfo
+}
+
+cooldown_active() {
+  if [ -s "$COOLDOWN_FILE" ]; then
+    local now last elapsed
+    now="$(date +%s)"
+    last="$(cat "$COOLDOWN_FILE" 2>/dev/null || echo 0)"
+    if [[ "$last" =~ ^[0-9]+$ ]] && [ "$last" -gt 0 ]; then
+      elapsed=$(( now - last ))
+      if [ "$elapsed" -ge 0 ] && [ "$elapsed" -lt "$COOLDOWN_S" ]; then
+        return 0
+      fi
+    fi
+  fi
+  return 1
+}
+
+trigger_swap() {
+  local reason="$1"
+  if cooldown_active; then
+    local now last remain
+    now="$(date +%s)"
+    last="$(cat "$COOLDOWN_FILE" 2>/dev/null || echo 0)"
+    remain=$(( COOLDOWN_S - (now - last) ))
+    log "swap suppressed by cooldown (${remain}s remaining); reason=${reason}"
+    return 0
+  fi
+  date +%s > "$COOLDOWN_FILE"
+  log "triggering zero-downtime swap; reason=${reason}"
+  if HW_SWAP_FORCE=1 "$SWAP_BIN" 2>&1 | logger -t "$TAG"; then
+    log "zero-downtime swap completed; reason=${reason}"
+    rm -f "$FAIL_FILE"
+  else
+    local rc=$?
+    log "zero-downtime swap failed (rc=${rc}); reason=${reason}"
+    return "$rc"
+  fi
+}
+
+BLUE_PID="$(get_mainpid "$BLUE")"
+GREEN_PID="$(get_mainpid "$GREEN")"
+[[ "$BLUE_PID" =~ ^[0-9]+$ ]] || BLUE_PID=0
+[[ "$GREEN_PID" =~ ^[0-9]+$ ]] || GREEN_PID=0
+
+# 1. Kill orphaned holywisp PIDs not matching blue or green MainPID with etimes > 60.
+while read -r pid etimes comm; do
+  [ -n "${pid:-}" ] || continue
+  [ "$comm" = "holywisp" ] || continue
+  [[ "$pid" =~ ^[0-9]+$ ]] || continue
+  [[ "$etimes" =~ ^[0-9]+$ ]] || continue
+  if [ "$pid" != "$BLUE_PID" ] && [ "$pid" != "$GREEN_PID" ] && [ "$etimes" -gt "$ORPHAN_MIN_AGE_S" ]; then
+    log "killing orphaned holywisp pid=${pid} etimes=${etimes}s (blue=${BLUE_PID} green=${GREEN_PID})"
+    kill -TERM "$pid" 2>/dev/null || true
+    sleep 1
+    if kill -0 "$pid" 2>/dev/null; then
+      kill -KILL "$pid" 2>/dev/null || true
+    fi
+  fi
+done < <(ps -eo pid=,etimes=,comm= 2>/dev/null || true)
+
+# 2. Read active holywisp RSS and host MemAvailable.
+ACTIVE_UNIT=""
+ACTIVE_PID=0
+if systemctl is-active --quiet "$BLUE" && [ "$BLUE_PID" -gt 0 ]; then
+  ACTIVE_UNIT="$BLUE"
+  ACTIVE_PID="$BLUE_PID"
+elif systemctl is-active --quiet "$GREEN" && [ "$GREEN_PID" -gt 0 ]; then
+  ACTIVE_UNIT="$GREEN"
+  ACTIVE_PID="$GREEN_PID"
+fi
+
+ACTIVE_RSS_MB=0
+if [ "$ACTIVE_PID" -gt 0 ]; then
+  ACTIVE_RSS_MB="$(get_rss_mb "$ACTIVE_PID")"
+fi
+MEM_AVAIL_MB="$(get_mem_avail_mb)"
+
+# 3. Log top 5 RSS processes if MemAvailable < 4096 MB.
+if [ "$MEM_AVAIL_MB" -lt "$MEMAVAIL_LOG_MB" ]; then
+  TOP5="$(ps -eo pid=,rss=,comm= --sort=-rss 2>/dev/null | head -n 5 | awk '{printf "%s:%dMB(%s) ", $1, $2/1024, $3}')"
+  log "low MemAvailable=${MEM_AVAIL_MB}MB (active=${ACTIVE_UNIT:-none} pid=${ACTIVE_PID} rss=${ACTIVE_RSS_MB}MB); top5_rss: ${TOP5}"
+fi
+
+# 4. Graceful recycle on high RSS or memory pressure.
+if [ "$ACTIVE_RSS_MB" -gt "$RSS_SWAP_MB" ]; then
+  trigger_swap "active_rss=${ACTIVE_RSS_MB}MB>${RSS_SWAP_MB}MB (unit=${ACTIVE_UNIT} pid=${ACTIVE_PID} mem_avail=${MEM_AVAIL_MB}MB)"
+  exit 0
+elif [ "$MEM_AVAIL_MB" -lt "$MEMAVAIL_PRESSURE_MB" ] && [ "$ACTIVE_RSS_MB" -gt "$RSS_PRESSURE_MB" ]; then
+  trigger_swap "mem_avail=${MEM_AVAIL_MB}MB<${MEMAVAIL_PRESSURE_MB}MB and active_rss=${ACTIVE_RSS_MB}MB>${RSS_PRESSURE_MB}MB (unit=${ACTIVE_UNIT} pid=${ACTIVE_PID})"
+  exit 0
+fi
+
+# 5. Probe local health endpoint; trigger swap on 2 consecutive failures.
+if curl -fsSk --max-time 4 "$HEALTH_URL" >/dev/null 2>&1; then
+  rm -f "$FAIL_FILE"
+else
+  fails=0
+  if [ -s "$FAIL_FILE" ]; then
+    fails="$(cat "$FAIL_FILE" 2>/dev/null || echo 0)"
+    [[ "$fails" =~ ^[0-9]+$ ]] || fails=0
+  fi
+  fails=$(( fails + 1 ))
+  echo "$fails" > "$FAIL_FILE"
+  log "health probe failed (${fails}/${FAIL_THRESHOLD}): ${HEALTH_URL} (active=${ACTIVE_UNIT:-none} pid=${ACTIVE_PID} rss=${ACTIVE_RSS_MB}MB mem_avail=${MEM_AVAIL_MB}MB)"
+  if [ "$fails" -ge "$FAIL_THRESHOLD" ]; then
+    trigger_swap "health_probe_failures=${fails} url=${HEALTH_URL}"
+  fi
+fi

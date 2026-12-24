@@ -218,10 +218,42 @@
     mode: "0755"
   when: holywisp_edge_layout | bool
 
+- name: Install holyWisp edge watchdog script
+  ansible.builtin.template:
+    src: holywisp-edge-watchdog.sh.j2
+    dest: /usr/local/sbin/holywisp-edge-watchdog.sh
+    owner: root
+    group: root
+    mode: "0755"
+  when: holywisp_edge_layout | bool
+
+- name: Install holyWisp edge watchdog systemd units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - holywisp-edge-watchdog.service
+    - holywisp-edge-watchdog.timer
+  when: holywisp_edge_layout | bool
+  register: edge_wisp_watchdog_units
+
 - name: Reload systemd when units change
   ansible.builtin.systemd:
     daemon_reload: true
-  when: edge_wisp_units.changed or (edge_wisp_green_unit.changed | default(false))
+  when: >-
+    edge_wisp_units.changed
+    or (edge_wisp_green_unit.changed | default(false))
+    or (edge_wisp_watchdog_units.changed | default(false))
+
+- name: Enable and start holyWisp edge watchdog timer
+  ansible.builtin.systemd:
+    name: holywisp-edge-watchdog.timer
+    enabled: true
+    state: started
+  when: holywisp_edge_layout | bool
 
 # One-time hand-off from a hand-managed relay (amph's old npm wrapper
 # abulxt-wisp.service): it holds edge_wisp_port, so it must be down before the

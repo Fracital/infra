@@ -1,0 +1,7 @@
+[Unit]
+Description=holyWisp edge OOM and health watchdog
+After=network-online.target abulxt-edge-wisp.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/holywisp-edge-watchdog.sh
