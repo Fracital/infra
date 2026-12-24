@@ -201,3 +201,42 @@ server {
         return 307 https://krunker.io/;
     }
 }
+
+# 10. ashburn-1..9.krunk.io: route v10 client /ws through kn-v10-bridge (127.0.0.1:8085)
+server {
+    listen 443;
+    server_name ashburn-1.krunk.io ashburn-2.krunk.io ashburn-3.krunk.io ashburn-4.krunk.io ashburn-5.krunk.io ashburn-6.krunk.io ashburn-7.krunk.io ashburn-8.krunk.io ashburn-9.krunk.io;
+    cors https://krunk.io https://www.krunk.io https://rust.krunk.io;
+
+    location = /ws {
+        proxy_pass http://127.0.0.1:8085;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_read_timeout 1d;
+        proxy_send_timeout 1d;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+
+    location = /ping {
+        proxy_pass http://127.0.0.1:8085;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    location = /health {
+        proxy_pass http://127.0.0.1:8085;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
