@@ -75,6 +75,24 @@ server {
     server_name matchmaker.krunk.io matchmaker.krunker.party;
     cors https://krunk.io https://www.krunk.io;
 
+    location = /game-info {
+        proxy_pass http://127.0.0.1:8084;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    location = /mm/game-info {
+        proxy_pass http://127.0.0.1:8084;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
     location / {
         proxy_pass http://kn_matchmaker;
         proxy_http_version 1.1;
