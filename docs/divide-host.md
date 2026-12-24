@@ -245,7 +245,7 @@ DNAT of the public address:
 | udp       | 53, 443                                                           | edge 172.16.5.10                                                                     |
 | udp       | 51820                                                             | wg 172.16.5.11                                                                       |
 | udp       | 41820                                                             | mull 172.16.5.6:51820 (mull's WireGuard; clients exit via Mullvad)                   |
-| tcp + udp | 21015-21026, 21115-21116                                          | edge 172.16.5.10 (KrunkNative game servers; moved from kn 172.16.5.94 on 2026-12-15) |
+| tcp + udp | 21015-21064, 21115-21116                                          | edge 172.16.5.10 (KrunkNative game servers 21015-21061, bridge/rtc ceiling 21062-21064; moved from kn 172.16.5.94 on 2026-12-15) |
 | udp       | 21100                                                             | kru 172.16.5.47 (kn-rtc)                                                             |
 | udp       | 4433, 8443                                                        | blockshooter 172.16.5.48                                                             |
 | tcp       | 7778, only from `{ 2.56.245.71, 65.187.172.101, 172.93.218.175 }` | blockshooter 172.16.5.48                                                             |
@@ -310,10 +310,10 @@ The stateless equivalent of Proxmox's per-NIC `ipfilter`, on the `vmbr1` bridge:
     | ------------------- | ------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
     | ci 172.16.5.208     | terp 172.16.5.62    | tcp 22                                         | CI deploys (stomp deploy gate)                                                                          |
     | ci 172.16.5.208     | chat 172.16.5.64    | tcp 22                                         | CI deploys (estro deploy gate)                                                                          |
-    | kru 172.16.5.47     | edge 172.16.5.10    | tcp + udp 21015-21026, 21115-21116             | kn-bridge (tcp) and kn-rtc (udp) to game servers (moved from .94 on 2026-12-15)                         |
-    | edge 172.16.5.10    | kru 172.16.5.47     | udp from source ports 21015-21026, 21115-21116 | the game servers' udp replies (stateless chain)                                                         |
-    | edge 172.16.5.10    | edge 172.16.5.10    | udp 21015-21026, 21115-21116                   | legacy cross-guest rule updated from .94 on 2026-12-15 (traffic is loopback on edge now)                |
-    | edge 172.16.5.10    | edge 172.16.5.10    | udp from source ports 21015-21026, 21115-21116 | legacy cross-guest reply rule updated from .94 on 2026-12-15 (traffic is loopback on edge now)          |
+    | kru 172.16.5.47     | edge 172.16.5.10    | tcp + udp 21015-21064, 21115-21116             | kn-bridge (tcp) and kn-rtc (udp) to game servers (moved from .94 on 2026-12-15)                         |
+    | edge 172.16.5.10    | kru 172.16.5.47     | udp from source ports 21015-21064, 21115-21116 | the game servers' udp replies (stateless chain)                                                         |
+    | edge 172.16.5.10    | edge 172.16.5.10    | udp 21015-21064, 21115-21116                   | legacy cross-guest rule updated from .94 on 2026-12-15 (traffic is loopback on edge now)                |
+    | edge 172.16.5.10    | edge 172.16.5.10    | udp from source ports 21015-21064, 21115-21116 | legacy cross-guest reply rule updated from .94 on 2026-12-15 (traffic is loopback on edge now)          |
     | amph 172.16.5.3     | chat 172.16.5.64    | tcp 80, 8317, 8318                             | estro.help origin behind amph :9080; cli-proxy-api for abulxt's AI provider                             |
     | amph 172.16.5.3     | eagler 172.16.5.76  | tcp 443, 8080, 25565                           | mc, mcpanel, mcnode relay (25-mc-relay.conf)                                                            |
     | amph 172.16.5.3     | holy 172.16.5.79    | tcp 8080                                       | abulxt `/cdn/` (theatre) via `abulxt_cdn_backend`; added 2026-11-17, it had been dropped since the move |
@@ -454,7 +454,7 @@ blockshooter's `inet bsfilter`, eagler's original ufw. amph's `abulxt-firewall.s
 | kru (120)    | tcp 80, 443 from the edge; udp 21100                                                                                           |
 | mac (126)    | tcp 5900 from `mgmt`                                                                                                           |
 | wg (200)     | udp 51820                                                                                                                      |
-| edge (201)   | tcp 53, 80, 443, 8080, 21015:21026, 21115:21116 and udp 53, 443, 21015:21026, 21115:21116                                      |
+| edge (201)   | tcp 53, 80, 443, 8080, 21015:21064, 21115:21116 and udp 53, 443, 21015:21064, 21115:21116                                      |
 | bs (202)     | tcp 80, 8080 from the edge; udp 4433, 8443; tcp 7778 from `bs_game`                                                            |
 | kn (203)     | stopped 2026-12-15; `203.fw` kept tcp and udp 21015:21026, 21115:21116                                                         |
 | holy (205)   | tcp 8080 from the edge and amph                                                                                                |
