@@ -31,7 +31,7 @@ table ip edge_wireguard_nat {
 		iifname { "{{ edge_wgop_interface }}", "{{ edge_wgexit_interface }}" } ip daddr 91.199.82.174 tcp dport { 53, 80, 443, 8080 } dnat to 172.16.5.10
 		iifname { "{{ edge_wgop_interface }}", "{{ edge_wgexit_interface }}" } ip daddr 91.199.82.174 udp dport { 53, 443 } dnat to 172.16.5.10
 		iifname { "{{ edge_wgop_interface }}", "{{ edge_wgexit_interface }}" } ip daddr 91.199.82.174 tcp dport 8443 dnat to 172.16.5.10
-		iifname { "{{ edge_wgop_interface }}", "{{ edge_wgexit_interface }}" } ip daddr 91.199.82.174 meta l4proto { tcp, udp } th dport { 21015-21064, 21115-21116 } dnat to 172.16.5.10
+		iifname { "{{ edge_wgop_interface }}", "{{ edge_wgexit_interface }}" } ip daddr 91.199.82.174 meta l4proto { tcp, udp } th dport { 21015-21064, 21070-21072, 21115-21116 } dnat to 172.16.5.10
 	}
 
 	chain postrouting {
