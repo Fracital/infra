@@ -44,6 +44,8 @@ ExecReload={{ holywisp_bin_symlink }} -s reload
 {% endif %}
 Restart=always
 RestartSec=200ms
+# Allow prompt WS 1012 drain plus slow module destroy (e.g. fracital_bot up to ~28s) without SIGKILL.
+TimeoutStopSec=60s
 # A relay legitimately opens many sockets; keep the ceiling finite.
 LimitNOFILE=262144
 # Threads: one worker per CPU, the resolver pool and maintenance; a fork bomb cannot go further.
