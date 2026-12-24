@@ -89,9 +89,12 @@ wait_ready() {
   return 1
 }
 
+SWAP_T0="$(date +%s)"
+
 if systemctl is-active --quiet "$BLUE"; then
   echo "[swap] starting green bridge ($GREEN)..."
   rm -f "$READY_GREEN"
+  systemctl reset-failed "$GREEN" 2>/dev/null || true
   systemctl start "$GREEN"
   if ! wait_ready "$GREEN" "$READY_GREEN" 60; then
     echo "[swap] aborting: stopping failed green, blue stays live" >&2
@@ -99,11 +102,14 @@ if systemctl is-active --quiet "$BLUE"; then
     exit 1
   fi
   echo "[swap] stopping old blue ($BLUE) while green serves traffic..."
+  T_STOP="$(date +%s)"
   systemctl stop "$BLUE"
+  echo "[swap] old blue stopped in $(( $(date +%s) - T_STOP ))s"
 fi
 
 echo "[swap] starting new blue ($BLUE)..."
 rm -f "$READY_BLUE"
+systemctl reset-failed "$BLUE" 2>/dev/null || true
 systemctl start "$BLUE"
 if ! wait_ready "$BLUE" "$READY_BLUE" 60; then
   echo "[swap] error: new blue failed; leaving green running for zero downtime" >&2
@@ -116,8 +122,11 @@ chmod 0644 "$PID_FILE"
 
 if systemctl is-active --quiet "$GREEN"; then
   echo "[swap] stopping green bridge ($GREEN)..."
+  T_STOP="$(date +%s)"
   systemctl stop "$GREEN" || true
+  echo "[swap] green stopped in $(( $(date +%s) - T_STOP ))s"
 fi
+systemctl reset-failed "$GREEN" 2>/dev/null || true
 
 # Post-condition: green must be down and only BLUE_PID may own :443 listeners.
 if systemctl is-active --quiet "$GREEN"; then
@@ -132,4 +141,4 @@ fi
 
 date +%s > "$LAST_SWAP_FILE"
 SWAP_OK=1
-echo "[swap] OK: zero-downtime swap complete (blue pid=$BLUE_PID, single slot verified)"
+echo "[swap] OK: zero-downtime swap complete (blue pid=$BLUE_PID, single slot verified, total $(( $(date +%s) - SWAP_T0 ))s)"
