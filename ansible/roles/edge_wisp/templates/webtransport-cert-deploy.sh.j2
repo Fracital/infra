@@ -59,6 +59,10 @@ echo installed
 # holyWisp at the pinned holywisp_ref reads the pair at start only (holywisp_webtransport_acme_restart).
 # The play sets ABULXT_NO_RESTART: it restarts the relay itself, once, with the config.
 if [ -z "${ABULXT_NO_RESTART:-}" ]; then
-	systemctl try-restart abulxt-edge-wisp.service
+	if [ -x /usr/local/sbin/holywisp-zero-downtime-swap ]; then
+		/usr/local/sbin/holywisp-zero-downtime-swap
+	else
+		systemctl try-restart abulxt-edge-wisp.service
+	fi
 fi
 {% endif %}

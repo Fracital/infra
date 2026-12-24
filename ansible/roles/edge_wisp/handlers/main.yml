@@ -5,9 +5,13 @@
     state: restarted
 
 - name: restart edge wisp
-  ansible.builtin.systemd:
-    name: abulxt-edge-wisp.service
-    state: restarted
+  ansible.builtin.shell: |
+    if [ -x /usr/local/sbin/holywisp-zero-downtime-swap ]; then
+      /usr/local/sbin/holywisp-zero-downtime-swap
+    else
+      systemctl restart abulxt-edge-wisp.service
+    fi
+  changed_when: true
 
 - name: reload edge wisp
   ansible.builtin.systemd:
