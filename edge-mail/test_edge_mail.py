@@ -1290,6 +1290,64 @@ class TestAntiSpamAndAllowlist(unittest.TestCase):
                 srv_thread.join(timeout=5.0)
                 loop.close()
 
+    def test_data_rolls_back_mailbox_when_spool_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mailbox_dir = Path(tmp) / "mailbox"
+            spool_dir = Path(tmp) / "spool"
+            cfg = smtp_server.ServerConfig(
+                listen_host="127.0.0.1",
+                listen_port=0,
+                allowed_domains=frozenset({"frvr.com"}),
+                spool_dir=spool_dir,
+                mailbox_dir=mailbox_dir,
+                bridge_url="http://127.0.0.1:1/deliver",
+                spam_quarantine_score=100,
+                spam_reject_score=200,
+            )
+            srv = smtp_server.EdgeMailServer(cfg)
+
+            def fail_spool(*_args: object, **_kwargs: object) -> Path:
+                raise OSError("simulated spool failure")
+
+            srv._write_spool = fail_spool  # type: ignore[method-assign]
+            loop = asyncio.new_event_loop()
+            started = threading.Event()
+
+            def run_srv() -> None:
+                asyncio.set_event_loop(loop)
+                loop.run_until_complete(srv.start())
+                started.set()
+                loop.run_forever()
+
+            srv_thread = threading.Thread(target=run_srv, daemon=True)
+            srv_thread.start()
+            self.assertTrue(started.wait(timeout=5.0))
+            try:
+                host, port = srv.bound_address
+                with smtplib.SMTP(host, port, timeout=5) as client:
+                    msg = EmailMessage()
+                    msg["From"] = "scott@cloudflare.com"
+                    msg["To"] = "darcy@frvr.com"
+                    msg["Subject"] = "Rollback"
+                    msg["Date"] = "Sun, 20 Dec 2026 10:03:00 +0000"
+                    msg["Message-ID"] = "<m2@cloudflare.com>"
+                    msg.set_content("Test body")
+                    with self.assertRaises(smtplib.SMTPDataError) as ctx:
+                        client.send_message(
+                            msg,
+                            from_addr="scott@cloudflare.com",
+                            to_addrs=["darcy@frvr.com"],
+                        )
+                    self.assertEqual(ctx.exception.smtp_code, 451)
+                    self.assertEqual(list(mailbox_dir.glob("*.eml")), [])
+                    self.assertEqual(list(mailbox_dir.glob("*.json")), [])
+            finally:
+                fut = asyncio.run_coroutine_threadsafe(srv.stop(), loop)
+                fut.result(timeout=5.0)
+                loop.call_soon_threadsafe(loop.stop)
+                srv_thread.join(timeout=5.0)
+                loop.close()
+
 
 if __name__ == "__main__":
     unittest.main()

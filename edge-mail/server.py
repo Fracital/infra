@@ -760,16 +760,26 @@ class EdgeMailServer:
                         await self._send_line(writer, "250 2.0.0 Queued")
                         continue
 
+                    mailbox_path: Path | None = None
                     try:
                         # Archive to mailbox_dir before spooling so a mailbox
                         # write failure returns 451 cleanly without creating a
                         # duplicate spool item on client retry.
-                        await asyncio.to_thread(
+                        mailbox_path = await asyncio.to_thread(
                             self._write_mailbox, mail_from, list(rcpt_to), raw_bytes
                         )
-                        await asyncio.to_thread(
-                            self._write_spool, mail_from, list(rcpt_to), raw_bytes
-                        )
+                        try:
+                            await asyncio.to_thread(
+                                self._write_spool, mail_from, list(rcpt_to), raw_bytes
+                            )
+                        except OSError:
+                            if mailbox_path is not None:
+                                for placed in (mailbox_path, mailbox_path.with_suffix(".json")):
+                                    try:
+                                        placed.unlink(missing_ok=True)
+                                    except OSError:
+                                        pass
+                            raise
                     except OSError as exc:
                         LOG.error("Failed to write message storage: %s", exc)
                         await self._send_line(writer, "451 4.3.0 Temporary local storage failure")

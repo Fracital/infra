@@ -50,9 +50,10 @@ TimeoutStopSec=60s
 LimitNOFILE=262144
 # Threads: one worker per CPU, the resolver pool and maintenance; a fork bomb cannot go further.
 TasksMax=512
-MemoryHigh=10G
-MemoryMax=14G
+MemoryHigh=18G
+MemoryMax=22G
 OOMScoreAdjust=200
+Environment=STOMP_RW_MAX_WASM_MB=768
 
 # ---- Sandbox (holyWisp upstream unit). Each line is load-bearing; review before relaxing. ----
 NoNewPrivileges=yes
