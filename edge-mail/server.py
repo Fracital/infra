@@ -302,33 +302,53 @@ class EdgeMailServer:
         """
         if self.config.mailbox_dir is None:
             return None
+        self.config.mailbox_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        item_id = f"{int(time.time() * 1000)}-{uuid.uuid4().hex}"
+        tmp_sidecar = self.config.mailbox_dir / f".tmp-{item_id}.json"
+        sidecar = self.config.mailbox_dir / f"{item_id}.json"
+        tmp_target = self.config.mailbox_dir / f".tmp-{item_id}.eml"
+        target = self.config.mailbox_dir / f"{item_id}.eml"
+        meta = json.dumps(
+            {
+                "mail_from": mail_from,
+                "rcpt_to": rcpt_to,
+                "received_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            },
+            ensure_ascii=False,
+        ).encode("utf-8")
+        sidecar_placed = False
+        target_placed = False
         try:
-            self.config.mailbox_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-            item_id = f"{int(time.time() * 1000)}-{uuid.uuid4().hex}"
-            target = self.config.mailbox_dir / f"{item_id}.eml"
-            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            try:
-                os.write(fd, raw_bytes)
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            sidecar = self.config.mailbox_dir / f"{item_id}.json"
-            sidecar.write_text(
-                json.dumps(
-                    {
-                        "mail_from": mail_from,
-                        "rcpt_to": rcpt_to,
-                        "received_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                    },
-                    ensure_ascii=False,
-                ),
-                encoding="utf-8",
-            )
-            os.chmod(sidecar, 0o600)
+            # Write and place the sidecar before the .eml so a reader polling
+            # for *.eml always finds a complete metadata file alongside it.
+            sfd = os.open(tmp_sidecar, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(sfd, "wb") as fh:
+                fh.write(meta)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_sidecar, sidecar)
+            sidecar_placed = True
+
+            efd = os.open(tmp_target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(efd, "wb") as fh:
+                fh.write(raw_bytes)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_target, target)
+            target_placed = True
             return target
-        except OSError as exc:
-            LOG.error("Failed to write mailbox copy: %s", exc)
-            return None
+        except BaseException:
+            for leftover in (tmp_sidecar, tmp_target):
+                try:
+                    leftover.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            if sidecar_placed and not target_placed:
+                try:
+                    sidecar.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
 
     def _write_quarantine(
         self,
@@ -741,19 +761,19 @@ class EdgeMailServer:
                         continue
 
                     try:
+                        # Archive to mailbox_dir before spooling so a mailbox
+                        # write failure returns 451 cleanly without creating a
+                        # duplicate spool item on client retry.
+                        await asyncio.to_thread(
+                            self._write_mailbox, mail_from, list(rcpt_to), raw_bytes
+                        )
                         await asyncio.to_thread(
                             self._write_spool, mail_from, list(rcpt_to), raw_bytes
                         )
                     except OSError as exc:
-                        LOG.error("Failed to write spool file: %s", exc)
+                        LOG.error("Failed to write message storage: %s", exc)
                         await self._send_line(writer, "451 4.3.0 Temporary local storage failure")
                         continue
-
-                    # The mailbox copy is best effort: a failure here must not
-                    # reject a message the spool already accepted.
-                    await asyncio.to_thread(
-                        self._write_mailbox, mail_from, list(rcpt_to), raw_bytes
-                    )
 
                     mail_from = None
                     rcpt_to = []

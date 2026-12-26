@@ -31,6 +31,7 @@ if _THIS_DIR not in sys.path:
 import processor  # noqa: E402
 import server as smtp_server  # noqa: E402
 import signal_bridge  # noqa: E402
+import spam  # noqa: E402
 
 
 def _make_docx_bytes(heading: str, paragraph: str, table_rows: list[list[str]]) -> bytes:
@@ -853,6 +854,441 @@ class TestSignalBridge(unittest.TestCase):
             ),
             ["+15550101111", "+15550103333", "+15550109999"],
         )
+
+    def test_snooty_and_darcy_signal_routes(self) -> None:
+        snoot = "snoot-id-test"
+        vida = "vida-id-test"
+        routes = signal_bridge.parse_signal_routes(
+            ",".join(
+                [
+                    f"mgmt@snootyrecords.music={snoot}|{vida}",
+                    f"mgmt@snooty.music={snoot}|{vida}",
+                    f"press@snootyrecords.music={snoot}|{vida}",
+                    f"press@snooty.music={snoot}|{vida}",
+                    f"live@snootyrecords.music={snoot}|{vida}",
+                    f"live@snooty.music={snoot}|{vida}",
+                    f"support@snootyrecords.music={snoot}|{vida}",
+                    f"support@snooty.music={snoot}|{vida}",
+                    f"darcy@darcy.cat={vida}",
+                    f"darcy@snootyrecords.music={vida}",
+                    f"darcy@snooty.music={vida}",
+                    f"jenny@snootyrecords.music={snoot}",
+                    f"jenny@snooty.music={snoot}",
+                ]
+            )
+        )
+        for local in ("mgmt", "press", "live", "support"):
+            for dom in ("snootyrecords.music", "snooty.music"):
+                self.assertEqual(
+                    signal_bridge.resolve_signal_recipients(
+                        {"rcpt_to": [f"{local}@{dom}"]}, vida, routes
+                    ),
+                    [snoot, vida],
+                )
+        for addr in ("darcy@darcy.cat", "darcy@snootyrecords.music", "darcy@snooty.music"):
+            self.assertEqual(
+                signal_bridge.resolve_signal_recipients({"rcpt_to": [addr]}, vida, routes),
+                [vida],
+            )
+        for addr in ("jenny@snootyrecords.music", "jenny@snooty.music"):
+            self.assertEqual(
+                signal_bridge.resolve_signal_recipients({"rcpt_to": [addr]}, vida, routes),
+                [snoot],
+            )
+
+
+class TestAntiSpamAndAllowlist(unittest.TestCase):
+    def test_recipient_allowlist_parsing_and_matching(self) -> None:
+        allow_csv = spam.parse_allowed_recipients(
+            "mgmt@snootyrecords.music,darcy@darcy.cat,jenny@snooty.music"
+        )
+        self.assertTrue(spam.is_recipient_allowed("mgmt@snootyrecords.music", allow_csv))
+        self.assertTrue(spam.is_recipient_allowed("MGMT+booking@SnootyRecords.Music", allow_csv))
+        self.assertTrue(spam.is_recipient_allowed("darcy@darcy.cat", allow_csv))
+        self.assertFalse(spam.is_recipient_allowed("catchall@snootyrecords.music", allow_csv))
+        self.assertFalse(spam.is_recipient_allowed("nobody@darcy.cat", allow_csv))
+
+        allow_json = spam.parse_allowed_recipients(
+            '{"snooty.music": ["mgmt", "press"], "example.org": ["*"]}'
+        )
+        self.assertTrue(spam.is_recipient_allowed("press@snooty.music", allow_json))
+        self.assertFalse(spam.is_recipient_allowed("sales@snooty.music", allow_json))
+        self.assertTrue(spam.is_recipient_allowed("anything@example.org", allow_json))
+
+        # Empty allowlist disables strict filtering.
+        self.assertTrue(spam.is_recipient_allowed("any@fracit.al", {}))
+
+    def test_ip_rate_limiter_sliding_window(self) -> None:
+        limiter = spam.IPRateLimiter(
+            window_seconds=60.0,
+            max_conns_per_window=2,
+            max_msgs_per_window=2,
+            exempt_ips=frozenset({"127.0.0.99"}),
+        )
+        self.assertTrue(limiter.allow_connection("203.0.113.10", now=100.0))
+        self.assertTrue(limiter.allow_connection("203.0.113.10", now=110.0))
+        self.assertFalse(limiter.allow_connection("203.0.113.10", now=120.0))
+        # After window expires, connections are allowed again.
+        self.assertTrue(limiter.allow_connection("203.0.113.10", now=161.0))
+
+        self.assertTrue(limiter.allow_message("203.0.113.10", now=200.0))
+        self.assertTrue(limiter.allow_message("203.0.113.10", now=205.0))
+        self.assertFalse(limiter.allow_message("203.0.113.10", now=210.0))
+        self.assertTrue(limiter.allow_message("203.0.113.10", now=261.0))
+
+        # Exempt IP is never limited.
+        for i in range(5):
+            self.assertTrue(limiter.allow_connection("127.0.0.99", now=300.0 + i))
+            self.assertTrue(limiter.allow_message("127.0.0.99", now=300.0 + i))
+
+    def test_local_spam_scoring_allow_quarantine_reject(self) -> None:
+        # Clean message -> allow
+        clean = EmailMessage()
+        clean["From"] = "booking@venue.example"
+        clean["To"] = "live@snootyrecords.music"
+        clean["Subject"] = "Autumn tour dates"
+        clean["Date"] = "Sun, 20 Dec 2026 10:00:00 +0000"
+        clean["Message-ID"] = "<tour-1@venue.example>"
+        clean["Authentication-Results"] = "mx.example; spf=pass; dkim=pass; dmarc=pass"
+        clean.set_content("Hi team, would love to book a show in October.")
+        clean_payload = spam.build_check_payload(
+            "198.51.100.5", "mail.venue.example", "booking@venue.example", ["live@snootyrecords.music"], clean.as_bytes()
+        )
+        clean_res = spam.score_local(clean_payload)
+        self.assertEqual(clean_res.verdict, "allow")
+        self.assertEqual(clean_res.score, 0)
+
+        # Medium-score suspicious mail -> quarantine
+        med = EmailMessage()
+        med["From"] = "promo@growth.xyz"
+        med["To"] = "press@snootyrecords.music"
+        med["Subject"] = "Guest post opportunity for your site"
+        med["Date"] = "Sun, 20 Dec 2026 10:05:00 +0000"
+        med["Message-ID"] = "<seo-1@growth.xyz>"
+        med.set_content("We offer SEO services and backlinks to grow your business fast.")
+        med_payload = spam.build_check_payload(
+            "198.51.100.6", "mail.growth.xyz", "promo@growth.xyz", ["press@snootyrecords.music"], med.as_bytes()
+        )
+        med_res = spam.score_local(med_payload)
+        self.assertEqual(med_res.verdict, "quarantine")
+        self.assertGreaterEqual(med_res.score, 35)
+        self.assertLess(med_res.score, 70)
+
+        # High-score phishing + failed SPF/DMARC + raw IP URL -> reject
+        bad = EmailMessage()
+        bad["From"] = "security@bank-alerts.xyz"
+        bad["To"] = "support@snootyrecords.music"
+        bad["Subject"] = "URGENT VERIFY YOUR ACCOUNT IMMEDIATELY!!!"
+        bad["Authentication-Results"] = "mx.example; spf=fail; dkim=fail; dmarc=fail"
+        bad.set_content(
+            "Account suspended! Confirm your password and send wire transfer at http://198.51.100.99/login"
+        )
+        bad_payload = spam.build_check_payload(
+            "198.51.100.99", "198.51.100.99", "bounce@evil.top", ["support@snootyrecords.music"], bad.as_bytes()
+        )
+        bad_res = spam.score_local(bad_payload)
+        self.assertEqual(bad_res.verdict, "reject")
+        self.assertGreaterEqual(bad_res.score, 70)
+        self.assertIn("spf-fail", bad_res.reasons)
+        self.assertIn("dmarc-fail", bad_res.reasons)
+        self.assertIn("url-raw-ip", bad_res.reasons)
+
+    def test_estrogen_webhook_contract_and_fail_open(self) -> None:
+        captured: list[tuple[str, str, dict]] = []
+
+        class MockEstrogenHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                return
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                captured.append((self.path, self.headers.get("Authorization", ""), body))
+                resp = json.dumps(
+                    {"verdict": "reject", "score": 88, "reasons": ["estrogen-block"], "ttlSec": 300}
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+        srv = HTTPServer(("127.0.0.1", 0), MockEstrogenHandler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            msg = EmailMessage()
+            msg["From"] = "sender@example.org"
+            msg["To"] = "mgmt@snootyrecords.music"
+            msg["Subject"] = "Hello"
+            msg["Date"] = "Sun, 20 Dec 2026 10:00:00 +0000"
+            msg["Message-ID"] = "<h1@example.org>"
+            msg.set_content("Normal text")
+
+            sf = spam.SpamFilter(
+                spam.SpamConfig(
+                    estrogen_url=f"http://127.0.0.1:{port}",
+                    estrogen_token="est-tok",
+                    estrogen_timeout=2.0,
+                )
+            )
+            res = sf.evaluate(
+                "203.0.113.5", "mail.example.org", "sender@example.org", ["mgmt@snootyrecords.music"], msg.as_bytes()
+            )
+            self.assertEqual(res.verdict, "reject")
+            self.assertEqual(res.source, "estrogen")
+            self.assertEqual(res.score, 88)
+            self.assertEqual(res.reasons, ["estrogen-block"])
+            self.assertEqual(len(captured), 1)
+            path, auth, body = captured[0]
+            self.assertEqual(path, "/api/email/check")
+            self.assertEqual(auth, "Bearer est-tok")
+            for key in (
+                "remoteIp",
+                "helo",
+                "mailFrom",
+                "rcptTo",
+                "subject",
+                "headers",
+                "textExcerpt",
+                "spfResult",
+                "dkimResult",
+                "dmarcResult",
+            ):
+                self.assertIn(key, body)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        # Unreachable webhook cleanly fails open to local scorer.
+        sf_down = spam.SpamFilter(
+            spam.SpamConfig(
+                estrogen_url="http://127.0.0.1:1/api/email/check",
+                estrogen_timeout=0.5,
+            )
+        )
+        fallback_res = sf_down.evaluate(
+            "203.0.113.5", "mail.example.org", "sender@example.org", ["mgmt@snootyrecords.music"], msg.as_bytes()
+        )
+        self.assertEqual(fallback_res.source, "local")
+        self.assertEqual(fallback_res.verdict, "allow")
+
+    def test_smtp_allowlist_spam_rejection_quarantine_and_rate_limit(self) -> None:
+        delivered: list[dict] = []
+        delivered_event = threading.Event()
+
+        class MockBridgeHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                return
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                delivered.append(body)
+                delivered_event.set()
+                resp = json.dumps({"ok": True}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+
+        mock_http = HTTPServer(("127.0.0.1", 0), MockBridgeHandler)
+        http_port = mock_http.server_address[1]
+        threading.Thread(target=mock_http.serve_forever, daemon=True).start()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            spool_dir = Path(tmpdir) / "spool"
+            quarantine_dir = Path(tmpdir) / "quarantine"
+            allowlist = spam.parse_allowed_recipients(
+                "mgmt@snootyrecords.music,darcy@darcy.cat,jenny@snooty.music"
+            )
+            cfg = smtp_server.ServerConfig(
+                listen_host="127.0.0.1",
+                listen_port=0,
+                hostname="mail.fracit.al",
+                allowed_domains=frozenset({"fracit.al", "snootyrecords.music", "snooty.music", "darcy.cat"}),
+                allowed_recipients=allowlist,
+                spool_dir=spool_dir,
+                quarantine_dir=quarantine_dir,
+                bridge_url=f"http://127.0.0.1:{http_port}/deliver",
+                bridge_token="tok",
+                rate_max_conns_per_window=20,
+                rate_max_msgs_per_window=3,
+                retry_interval=0.5,
+            )
+
+            loop = asyncio.new_event_loop()
+            srv = smtp_server.EdgeMailServer(cfg)
+            ready = threading.Event()
+            bound: list[tuple[str, int]] = []
+
+            def run_loop() -> None:
+                asyncio.set_event_loop(loop)
+                loop.run_until_complete(srv.start())
+                bound.append(srv.bound_address)
+                ready.set()
+                loop.run_forever()
+
+            srv_thread = threading.Thread(target=run_loop, daemon=True)
+            srv_thread.start()
+            self.assertTrue(ready.wait(timeout=5.0))
+            smtp_host, smtp_port = bound[0]
+
+            try:
+                with smtplib.SMTP(smtp_host, smtp_port, timeout=5) as client:
+                    client.ehlo("mail.sender.example")
+                    # 1. Unlisted address on allowed domain -> 550 5.1.1 User unknown
+                    client.mail("fan@sender.example")
+                    code, resp = client.rcpt("catchall@snootyrecords.music")
+                    self.assertEqual(code, 550)
+                    self.assertIn(b"5.1.1", resp)
+                    client.rset()
+
+                    # 2. Listed address accepts RCPT, spam payload rejected with 550 5.7.1
+                    spam_msg = EmailMessage()
+                    spam_msg["From"] = "scam@evil.xyz"
+                    spam_msg["To"] = "mgmt@snootyrecords.music"
+                    spam_msg["Subject"] = "VERIFY YOUR ACCOUNT NOW!!!"
+                    spam_msg["Authentication-Results"] = "mx; spf=fail; dmarc=fail"
+                    spam_msg.set_content(
+                        "Account suspended. Confirm your password at http://198.51.100.77/phish"
+                    )
+                    with self.assertRaises(smtplib.SMTPDataError) as ctx:
+                        client.send_message(
+                            spam_msg,
+                            from_addr="scam@evil.xyz",
+                            to_addrs=["mgmt@snootyrecords.music"],
+                        )
+                    self.assertEqual(ctx.exception.smtp_code, 550)
+                    self.assertIn(b"5.7.1", ctx.exception.smtp_error)
+
+                    # 3. Medium-score mail is quarantined and NOT delivered to bridge.
+                    q_msg = EmailMessage()
+                    q_msg["From"] = "seo@spammy.xyz"
+                    q_msg["To"] = "darcy@darcy.cat"
+                    q_msg["Subject"] = "Guest post opportunity"
+                    q_msg["Date"] = "Sun, 20 Dec 2026 10:00:00 +0000"
+                    q_msg["Message-ID"] = "<q1@spammy.xyz>"
+                    q_msg.set_content("Buy backlinks and SEO services to grow your business fast.")
+                    client.send_message(
+                        q_msg, from_addr="seo@spammy.xyz", to_addrs=["darcy@darcy.cat"]
+                    )
+                    self.assertEqual(len(list(quarantine_dir.glob("*.json"))), 1)
+
+                    # 4. Clean mail is accepted and delivered to bridge.
+                    ok_msg = EmailMessage()
+                    ok_msg["From"] = "friend@sender.example"
+                    ok_msg["To"] = "jenny@snooty.music"
+                    ok_msg["Subject"] = "Demo tape"
+                    ok_msg["Date"] = "Sun, 20 Dec 2026 10:01:00 +0000"
+                    ok_msg["Message-ID"] = "<ok1@sender.example>"
+                    ok_msg.set_content("Hey Jenny, here is the tracklist.")
+                    client.send_message(
+                        ok_msg, from_addr="friend@sender.example", to_addrs=["jenny@snooty.music"]
+                    )
+
+                    # 5. Fourth message from same IP hits message rate limit -> 451
+                    with self.assertRaises(smtplib.SMTPDataError) as rl_ctx:
+                        client.send_message(
+                            ok_msg, from_addr="friend@sender.example", to_addrs=["jenny@snooty.music"]
+                        )
+                    self.assertEqual(rl_ctx.exception.smtp_code, 451)
+
+                self.assertTrue(delivered_event.wait(timeout=5.0))
+                self.assertEqual(len(delivered), 1)
+                self.assertIn("Demo tape", delivered[0]["message"])
+            finally:
+                fut = asyncio.run_coroutine_threadsafe(srv.stop(), loop)
+                fut.result(timeout=5.0)
+                loop.call_soon_threadsafe(loop.stop)
+                srv_thread.join(timeout=5.0)
+                loop.close()
+                mock_http.shutdown()
+                mock_http.server_close()
+
+    def test_write_mailbox_atomic_and_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            spool_dir = Path(tmp) / "spool"
+            mailbox_dir = Path(tmp) / "mailbox"
+            cfg = smtp_server.ServerConfig(
+                listen_host="127.0.0.1",
+                listen_port=0,
+                allowed_domains=frozenset({"frvr.com"}),
+                spool_dir=spool_dir,
+                mailbox_dir=mailbox_dir,
+                bridge_url="http://127.0.0.1:1/deliver",
+            )
+            srv = smtp_server.EdgeMailServer(cfg)
+            raw = b"From: scott@cloudflare.com\r\nTo: darcy@frvr.com\r\nSubject: Hi\r\n\r\nHello\r\n"
+            target = srv._write_mailbox("scott@cloudflare.com", ["darcy@frvr.com"], raw)
+            self.assertIsNotNone(target)
+            assert target is not None
+            self.assertTrue(target.is_file())
+            self.assertEqual(target.read_bytes(), raw)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+            sidecar = target.with_suffix(".json")
+            self.assertTrue(sidecar.is_file())
+            self.assertEqual(sidecar.stat().st_mode & 0o777, 0o600)
+            meta = json.loads(sidecar.read_text(encoding="utf-8"))
+            self.assertEqual(meta["mail_from"], "scott@cloudflare.com")
+            self.assertEqual(meta["rcpt_to"], ["darcy@frvr.com"])
+            self.assertEqual(list(mailbox_dir.glob(".tmp-*")), [])
+
+    def test_data_returns_451_and_skips_spool_when_mailbox_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            spool_dir = Path(tmp) / "spool"
+            # A regular file at mailbox_dir forces mkdir/write to fail with OSError.
+            mailbox_blocker = Path(tmp) / "mailbox-is-a-file"
+            mailbox_blocker.write_text("block", encoding="utf-8")
+            cfg = smtp_server.ServerConfig(
+                listen_host="127.0.0.1",
+                listen_port=0,
+                allowed_domains=frozenset({"frvr.com"}),
+                spool_dir=spool_dir,
+                mailbox_dir=mailbox_blocker,
+                bridge_url="http://127.0.0.1:1/deliver",
+                spam_quarantine_score=100,
+                spam_reject_score=200,
+            )
+            srv = smtp_server.EdgeMailServer(cfg)
+            loop = asyncio.new_event_loop()
+            started = threading.Event()
+
+            def run_srv() -> None:
+                asyncio.set_event_loop(loop)
+                loop.run_until_complete(srv.start())
+                started.set()
+                loop.run_forever()
+
+            srv_thread = threading.Thread(target=run_srv, daemon=True)
+            srv_thread.start()
+            self.assertTrue(started.wait(timeout=5.0))
+            try:
+                host, port = srv.bound_address
+                with smtplib.SMTP(host, port, timeout=5) as client:
+                    msg = EmailMessage()
+                    msg["From"] = "scott@cloudflare.com"
+                    msg["To"] = "darcy@frvr.com"
+                    msg["Subject"] = "Auth"
+                    msg["Date"] = "Sun, 20 Dec 2026 10:02:00 +0000"
+                    msg["Message-ID"] = "<m1@cloudflare.com>"
+                    msg.set_content("Test body")
+                    with self.assertRaises(smtplib.SMTPDataError) as ctx:
+                        client.send_message(
+                            msg,
+                            from_addr="scott@cloudflare.com",
+                            to_addrs=["darcy@frvr.com"],
+                        )
+                    self.assertEqual(ctx.exception.smtp_code, 451)
+                    self.assertEqual(list(spool_dir.glob("*.json")), [])
+            finally:
+                fut = asyncio.run_coroutine_threadsafe(srv.stop(), loop)
+                fut.result(timeout=5.0)
+                loop.call_soon_threadsafe(loop.stop)
+                srv_thread.join(timeout=5.0)
+                loop.close()
 
 
 if __name__ == "__main__":
