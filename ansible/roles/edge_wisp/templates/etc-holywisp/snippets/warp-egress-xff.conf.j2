@@ -1,0 +1,6 @@
+# The WARP egress IP the holyWisp service user reads through. The publisher
+# (edge-warp-egress-publish.timer) rewrites this file atomically every 10
+# minutes with the live Cloudflare WARP egress address, so this template is
+# only the seed for a host that does not have the file yet: the fail-safe
+# value the publisher itself writes when no tunnel answers.
+proxy_set_header X-Forwarded-For $remote_addr;

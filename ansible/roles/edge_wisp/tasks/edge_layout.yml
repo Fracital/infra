@@ -62,7 +62,18 @@
     - "{{ holywisp_conf_dir }}/conf.d"
     - "{{ holywisp_conf_dir }}/sites-available"
     - "{{ holywisp_conf_dir }}/sites-enabled"
-    - "{{ holywisp_conf_dir }}/snippets"
+
+- name: Create the snippets directory with the setgid bit
+  ansible.builtin.file:
+    path: "{{ holywisp_conf_dir }}/snippets"
+    state: directory
+    owner: root
+    group: "{{ edge_wisp_user }}"
+    # setgid: the publisher rewrites the WARP egress snippet atomically (temp
+    # file, then rename), so every write has to land in the service group.
+    # Without the bit the rewrite lands root:root and holyWisp cannot read the
+    # snippet, and the green slot dies with "Permission denied".
+    mode: "2750"
 
 - name: Create holyWisp log, cache, vendor, and runtime directories
   ansible.builtin.file:
@@ -161,6 +172,21 @@
     - safari-headers.conf
     - wisp-defaults.conf
   notify: reload edge wisp
+
+# The publisher rewrites the WARP egress snippet atomically every 10 minutes, so
+# this role owns only its ownership and mode, never its live value: rendering it
+# over the top would replace the measured egress address with the fail-safe
+# placeholder and the bots would lose the egress identity until the next
+# publisher run. force: no seeds the file on a host that does not have it yet
+# and otherwise leaves the publisher's content alone.
+- name: Seed the WARP egress snippet for the service group
+  ansible.builtin.template:
+    src: etc-holywisp/snippets/warp-egress-xff.conf.j2
+    dest: "{{ holywisp_conf_dir }}/snippets/warp-egress-xff.conf"
+    owner: root
+    group: "{{ edge_wisp_user }}"
+    mode: "0640"
+    force: false
 
 - name: Render /etc/holywisp/sites-available configs
   ansible.builtin.template:

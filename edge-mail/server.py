@@ -31,6 +31,7 @@ if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
 import processor  # noqa: E402
+import spam  # noqa: E402
 
 LOG = logging.getLogger("edge-mail")
 
@@ -73,14 +74,30 @@ class ServerConfig:
     listen_host: str = "0.0.0.0"
     listen_port: int = 25
     hostname: str = "mail.fracit.al"
-    allowed_domains: frozenset[str] = field(default_factory=lambda: frozenset({"fracit.al"}))
+    allowed_domains: frozenset[str] = field(
+        default_factory=lambda: frozenset(
+            {"fracit.al", "snootyrecords.music", "snooty.music", "darcy.cat"}
+        )
+    )
+    allowed_recipients: dict[str, frozenset[str]] = field(default_factory=dict)
     max_bytes: int = 26214400
     spool_dir: Path = field(default_factory=lambda: Path("/var/lib/edge-mail/spool"))
+    mailbox_dir: Path | None = None
+    quarantine_dir: Path | None = None
     bridge_url: str = "http://172.16.5.217:7584/deliver"
     bridge_token: str = ""
     tls_cert: str = ""
     tls_key: str = ""
     max_conns_per_ip: int = 10
+    rate_window_seconds: float = spam.DEFAULT_RATE_WINDOW_SECONDS
+    rate_max_conns_per_window: int = spam.DEFAULT_MAX_CONNS_PER_WINDOW
+    rate_max_msgs_per_window: int = spam.DEFAULT_MAX_MSGS_PER_WINDOW
+    rate_exempt_ips: frozenset[str] = field(default_factory=frozenset)
+    spam_quarantine_score: int = spam.DEFAULT_QUARANTINE_SCORE
+    spam_reject_score: int = spam.DEFAULT_REJECT_SCORE
+    estrogen_url: str = ""
+    estrogen_token: str = ""
+    estrogen_timeout: float = spam.DEFAULT_ESTROGEN_TIMEOUT
     retry_interval: float = 30.0
 
     @classmethod
@@ -88,22 +105,61 @@ class ServerConfig:
         listen_host, listen_port = parse_host_port(
             os.environ.get("EDGE_MAIL_LISTEN", "0.0.0.0:25"), 25
         )
-        raw_domains = os.environ.get("EDGE_MAIL_DOMAINS", "fracit.al")
+        raw_domains = os.environ.get(
+            "EDGE_MAIL_DOMAINS",
+            "fracit.al,snootyrecords.music,snooty.music,darcy.cat",
+        )
         domains = frozenset(
             d.strip().lower() for d in raw_domains.split(",") if d.strip()
         )
+        allowed_recipients = spam.parse_allowed_recipients(
+            os.environ.get("EDGE_MAIL_ALLOWED_RECIPIENTS", "")
+        )
+        raw_exempt = os.environ.get("EDGE_MAIL_RATE_EXEMPT_IPS", "")
+        exempt_ips = frozenset(
+            ip.strip() for ip in raw_exempt.split(",") if ip.strip()
+        )
+        spool_dir = Path(os.environ.get("EDGE_MAIL_SPOOL_DIR", "/var/lib/edge-mail/spool"))
+        raw_mailbox_dir = os.environ.get("EDGE_MAIL_MAILBOX_DIR", "").strip()
+        mailbox_dir = Path(raw_mailbox_dir) if raw_mailbox_dir else None
+        raw_quarantine_dir = os.environ.get("EDGE_MAIL_QUARANTINE_DIR", "").strip()
+        quarantine_dir = Path(raw_quarantine_dir) if raw_quarantine_dir else None
         return cls(
             listen_host=listen_host,
             listen_port=listen_port,
             hostname=os.environ.get("EDGE_MAIL_HOSTNAME", "mail.fracit.al").strip(),
             allowed_domains=domains,
+            allowed_recipients=allowed_recipients,
             max_bytes=int(os.environ.get("EDGE_MAIL_MAX_BYTES", "26214400")),
-            spool_dir=Path(os.environ.get("EDGE_MAIL_SPOOL_DIR", "/var/lib/edge-mail/spool")),
+            spool_dir=spool_dir,
+            mailbox_dir=mailbox_dir,
+            quarantine_dir=quarantine_dir,
             bridge_url=os.environ.get("EDGE_MAIL_BRIDGE_URL", "http://172.16.5.217:7584/deliver").strip(),
             bridge_token=os.environ.get("EDGE_MAIL_BRIDGE_TOKEN", "").strip(),
             tls_cert=os.environ.get("EDGE_MAIL_TLS_CERT", "").strip(),
             tls_key=os.environ.get("EDGE_MAIL_TLS_KEY", "").strip(),
             max_conns_per_ip=int(os.environ.get("EDGE_MAIL_MAX_CONNS_PER_IP", "10")),
+            rate_window_seconds=float(
+                os.environ.get("EDGE_MAIL_RATE_WINDOW_SECONDS", str(spam.DEFAULT_RATE_WINDOW_SECONDS))
+            ),
+            rate_max_conns_per_window=int(
+                os.environ.get("EDGE_MAIL_RATE_MAX_CONNS_PER_WINDOW", str(spam.DEFAULT_MAX_CONNS_PER_WINDOW))
+            ),
+            rate_max_msgs_per_window=int(
+                os.environ.get("EDGE_MAIL_RATE_MAX_MSGS_PER_WINDOW", str(spam.DEFAULT_MAX_MSGS_PER_WINDOW))
+            ),
+            rate_exempt_ips=exempt_ips,
+            spam_quarantine_score=int(
+                os.environ.get("EDGE_MAIL_SPAM_QUARANTINE_SCORE", str(spam.DEFAULT_QUARANTINE_SCORE))
+            ),
+            spam_reject_score=int(
+                os.environ.get("EDGE_MAIL_SPAM_REJECT_SCORE", str(spam.DEFAULT_REJECT_SCORE))
+            ),
+            estrogen_url=os.environ.get("EDGE_MAIL_ESTROGEN_URL", "").strip(),
+            estrogen_token=os.environ.get("EDGE_MAIL_ESTROGEN_TOKEN", "").strip(),
+            estrogen_timeout=float(
+                os.environ.get("EDGE_MAIL_ESTROGEN_TIMEOUT", str(spam.DEFAULT_ESTROGEN_TIMEOUT))
+            ),
             retry_interval=float(os.environ.get("EDGE_MAIL_RETRY_INTERVAL", "30")),
         )
 
@@ -156,6 +212,22 @@ class EdgeMailServer:
         self._stop_event = asyncio.Event()
         self._ip_conns: dict[str, int] = {}
         self._active_deliveries: set[str] = set()
+        self._rate_limiter = spam.IPRateLimiter(
+            window_seconds=config.rate_window_seconds,
+            max_conns_per_window=config.rate_max_conns_per_window,
+            max_msgs_per_window=config.rate_max_msgs_per_window,
+            exempt_ips=config.rate_exempt_ips,
+        )
+        self._spam_filter = spam.SpamFilter(
+            spam.SpamConfig(
+                allowed_recipients=config.allowed_recipients,
+                quarantine_score=config.spam_quarantine_score,
+                reject_score=config.spam_reject_score,
+                estrogen_url=config.estrogen_url,
+                estrogen_token=config.estrogen_token,
+                estrogen_timeout=config.estrogen_timeout,
+            )
+        )
 
     @property
     def bound_address(self) -> tuple[str, int]:
@@ -211,6 +283,79 @@ class EdgeMailServer:
         }
         tmp_path = self.config.spool_dir / f".tmp-{item_id}.json"
         final_path = self.config.spool_dir / f"{item_id}.json"
+        data = json.dumps(record, ensure_ascii=False).encode("utf-8")
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, data)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp_path, final_path)
+        return final_path
+
+    def _write_mailbox(self, mail_from: str, rcpt_to: list[str], raw_bytes: bytes) -> Path | None:
+        """Keep a durable copy of the accepted message outside the spool.
+
+        The spool file is deleted once the Signal bridge confirms delivery, so
+        without this copy an accepted email cannot be reproduced afterwards.
+        The responder polls this directory over ssh.
+        """
+        if self.config.mailbox_dir is None:
+            return None
+        try:
+            self.config.mailbox_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            item_id = f"{int(time.time() * 1000)}-{uuid.uuid4().hex}"
+            target = self.config.mailbox_dir / f"{item_id}.eml"
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                os.write(fd, raw_bytes)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            sidecar = self.config.mailbox_dir / f"{item_id}.json"
+            sidecar.write_text(
+                json.dumps(
+                    {
+                        "mail_from": mail_from,
+                        "rcpt_to": rcpt_to,
+                        "received_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            os.chmod(sidecar, 0o600)
+            return target
+        except OSError as exc:
+            LOG.error("Failed to write mailbox copy: %s", exc)
+            return None
+
+    def _write_quarantine(
+        self,
+        peer_ip: str,
+        helo: str,
+        mail_from: str,
+        rcpt_to: list[str],
+        raw_bytes: bytes,
+        result: spam.SpamCheckResult,
+    ) -> Path:
+        qdir = self.config.quarantine_dir or (self.config.spool_dir.parent / "quarantine")
+        qdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        item_id = f"{int(time.time() * 1000)}-{uuid.uuid4().hex}"
+        record = {
+            "remote_ip": peer_ip,
+            "helo": helo,
+            "mail_from": mail_from,
+            "rcpt_to": rcpt_to,
+            "verdict": result.verdict,
+            "score": result.score,
+            "reasons": result.reasons,
+            "source": result.source,
+            "raw_b64": base64.b64encode(raw_bytes).decode("ascii"),
+            "received_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        tmp_path = qdir / f".tmp-{item_id}.json"
+        final_path = qdir / f"{item_id}.json"
         data = json.dumps(record, ensure_ascii=False).encode("utf-8")
         fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
@@ -348,9 +493,23 @@ class EdgeMailServer:
                 pass
             return
 
+        if not self._rate_limiter.allow_connection(peer_ip):
+            LOG.warning("Connection rate limit exceeded for %s", peer_ip)
+            try:
+                await self._send_line(writer, "421 4.7.0 Connection rate limit exceeded")
+            except OSError:
+                pass
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
+            return
+
         self._ip_conns[peer_ip] = current + 1
         tls_active = False
         greeted = False
+        helo_domain = ""
         mail_from: str | None = None
         rcpt_to: list[str] = []
 
@@ -384,6 +543,7 @@ class EdgeMailServer:
                         await self._send_line(writer, "501 5.5.4 Syntax: EHLO hostname")
                         continue
                     greeted = True
+                    helo_domain = arg.split()[0]
                     mail_from = None
                     rcpt_to = []
                     exts = [
@@ -404,6 +564,7 @@ class EdgeMailServer:
                         await self._send_line(writer, "501 5.5.4 Syntax: HELO hostname")
                         continue
                     greeted = True
+                    helo_domain = arg.split()[0]
                     mail_from = None
                     rcpt_to = []
                     await self._send_line(writer, f"250 {self.config.hostname}")
@@ -419,6 +580,7 @@ class EdgeMailServer:
                     await writer.start_tls(self._ssl_ctx)
                     tls_active = True
                     greeted = False
+                    helo_domain = ""
                     mail_from = None
                     rcpt_to = []
 
@@ -453,6 +615,10 @@ class EdgeMailServer:
                     domain = addr.rsplit("@", 1)[1].lower()
                     if domain not in self.config.allowed_domains:
                         await self._send_line(writer, "550 5.7.1 Relaying denied")
+                        continue
+                    if not self._spam_filter.is_recipient_allowed(addr):
+                        LOG.info("Rejected unlisted recipient %s from %s", addr, peer_ip)
+                        await self._send_line(writer, "550 5.1.1 User unknown")
                         continue
                     rcpt_to.append(addr)
                     await self._send_line(writer, "250 2.1.5 Ok")
@@ -517,6 +683,63 @@ class EdgeMailServer:
                         continue
 
                     raw_bytes = b"".join(chunks)
+
+                    if not self._rate_limiter.allow_message(peer_ip):
+                        LOG.warning("Message rate limit exceeded for %s", peer_ip)
+                        mail_from = None
+                        rcpt_to = []
+                        await self._send_line(writer, "451 4.7.1 Message rate limit exceeded")
+                        continue
+
+                    spam_res = await asyncio.to_thread(
+                        self._spam_filter.evaluate,
+                        peer_ip,
+                        helo_domain,
+                        mail_from,
+                        list(rcpt_to),
+                        raw_bytes,
+                    )
+                    if spam_res.verdict == "reject":
+                        LOG.warning(
+                            "Rejected spam from %s (source=%s score=%d reasons=%s)",
+                            peer_ip,
+                            spam_res.source,
+                            spam_res.score,
+                            ",".join(spam_res.reasons),
+                        )
+                        mail_from = None
+                        rcpt_to = []
+                        await self._send_line(writer, "550 5.7.1 Message rejected as spam")
+                        continue
+
+                    if spam_res.verdict == "quarantine":
+                        try:
+                            qpath = await asyncio.to_thread(
+                                self._write_quarantine,
+                                peer_ip,
+                                helo_domain,
+                                mail_from,
+                                list(rcpt_to),
+                                raw_bytes,
+                                spam_res,
+                            )
+                            LOG.warning(
+                                "Quarantined message from %s at %s (source=%s score=%d reasons=%s)",
+                                peer_ip,
+                                qpath.name,
+                                spam_res.source,
+                                spam_res.score,
+                                ",".join(spam_res.reasons),
+                            )
+                        except OSError as exc:
+                            LOG.error("Failed to write quarantine file: %s", exc)
+                            await self._send_line(writer, "451 4.3.0 Temporary local storage failure")
+                            continue
+                        mail_from = None
+                        rcpt_to = []
+                        await self._send_line(writer, "250 2.0.0 Queued")
+                        continue
+
                     try:
                         await asyncio.to_thread(
                             self._write_spool, mail_from, list(rcpt_to), raw_bytes
@@ -525,6 +748,12 @@ class EdgeMailServer:
                         LOG.error("Failed to write spool file: %s", exc)
                         await self._send_line(writer, "451 4.3.0 Temporary local storage failure")
                         continue
+
+                    # The mailbox copy is best effort: a failure here must not
+                    # reject a message the spool already accepted.
+                    await asyncio.to_thread(
+                        self._write_mailbox, mail_from, list(rcpt_to), raw_bytes
+                    )
 
                     mail_from = None
                     rcpt_to = []

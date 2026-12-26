@@ -252,3 +252,9 @@ template or a variable it reads, render it for a real host without connecting
   game servers' own CI.
 - holyWisp (`~/src/holyWisp`): the relay `roles/edge_wisp` builds or fetches.
 - Fracital (`~/src/Fracital`, terp) and its decoys (`~/src/cloaks-fracital`).
+- agentic-patches (`~/src/agentic-patches`): the mail relay. The authorization
+  mailbox is the MCP server `agent-mail-mcp`: `agent_mail_inbox` lists the newest inbound
+  authorization messages and `agent_mail_reply` answers one end to end and sends it.
+  `docs/agent-mail.md` is the how-to for asking Scott for authorization on work. The edge's
+  inbound SMTP is `edge-mail/server.py` in this repo, and the edge copies it to
+  `/opt/edge-mail/server.py`.

@@ -114,6 +114,7 @@
     - coop-coep.conf
     - safari-headers.conf
     - wisp-defaults.conf
+    - warp-egress-xff.conf
   changed_when: false
   diff: false
   check_mode: false
