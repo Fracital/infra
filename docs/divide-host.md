@@ -239,19 +239,19 @@ set meta mark | 0x4000`. `divide_guests` accepts that mark, see "The hairpin is 
 
 DNAT of the public address:
 
-| Proto     | Ports                                                             | To                                                                                   |
-| --------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| tcp       | 53, 80, 443, 8080                                                 | edge 172.16.5.10                                                                     |
-| udp       | 53, 443                                                           | edge 172.16.5.10                                                                     |
-| udp       | 51820                                                             | wg 172.16.5.11                                                                       |
-| udp       | 41820                                                             | mull 172.16.5.6:51820 (mull's WireGuard; clients exit via Mullvad)                   |
-| tcp + udp | 21015-21064, 21070-21072, 21115-21116                               | edge 172.16.5.10 (KrunkNative game servers 21015-21061, bridge/rtc ceiling 21062-21064, rentals pool 21070-21072; moved from kn 172.16.5.94 on 2026-12-15) |
-| udp       | 21100                                                             | kru 172.16.5.47 (kn-rtc)                                                             |
-| udp       | 4433, 8443                                                        | blockshooter 172.16.5.48                                                             |
-| tcp       | 7778, only from `{ 2.56.245.71, 65.187.172.101, 172.93.218.175 }` | blockshooter 172.16.5.48                                                             |
-| tcp       | 8443                                                              | terp 172.16.5.62 (dev.fracit.al)                                                     |
-| tcp       | 2022, 25565, 25566                                                | eagler 172.16.5.76 (wings SFTP, Abstract Anarchy, RLCraft)                           |
-| udp       | 25565, 25566                                                      | eagler 172.16.5.76 (game UDP; Simple Voice Chat shares 25565)                        |
+| Proto     | Ports                                                             | To                                                                                                                                                         |
+| --------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| tcp       | 53, 80, 443, 8080                                                 | edge 172.16.5.10                                                                                                                                           |
+| udp       | 53, 443                                                           | edge 172.16.5.10                                                                                                                                           |
+| udp       | 51820                                                             | wg 172.16.5.11                                                                                                                                             |
+| udp       | 41820                                                             | mull 172.16.5.6:51820 (mull's WireGuard; clients exit via Mullvad)                                                                                         |
+| tcp + udp | 21015-21064, 21070-21072, 21115-21116                             | edge 172.16.5.10 (KrunkNative game servers 21015-21061, bridge/rtc ceiling 21062-21064, rentals pool 21070-21072; moved from kn 172.16.5.94 on 2026-12-15) |
+| udp       | 21100                                                             | kru 172.16.5.47 (kn-rtc)                                                                                                                                   |
+| udp       | 4433, 8443                                                        | blockshooter 172.16.5.48                                                                                                                                   |
+| tcp       | 7778, only from `{ 2.56.245.71, 65.187.172.101, 172.93.218.175 }` | blockshooter 172.16.5.48                                                                                                                                   |
+| tcp       | 8443                                                              | terp 172.16.5.62 (dev.fracit.al)                                                                                                                           |
+| tcp       | 2022, 25565, 25566                                                | eagler 172.16.5.76 (wings SFTP, Abstract Anarchy, RLCraft)                                                                                                 |
+| udp       | 25565, 25566                                                      | eagler 172.16.5.76 (game UDP; Simple Voice Chat shares 25565)                                                                                              |
 
 tcp 22 is not forwarded: it is divide's own sshd. Nothing on the edge listens on 53, so the
 tcp/udp 53 forward reaches a closed port. PowerDNS is retired. udp 443
@@ -454,7 +454,7 @@ blockshooter's `inet bsfilter`, eagler's original ufw. amph's `abulxt-firewall.s
 | kru (120)    | tcp 80, 443 from the edge; udp 21100                                                                                           |
 | mac (126)    | tcp 5900 from `mgmt`                                                                                                           |
 | wg (200)     | udp 51820                                                                                                                      |
-| edge (201)   | tcp 53, 80, 443, 8080, 21015:21064, 21070:21072, 21115:21116 and udp 53, 443, 21015:21064, 21070:21072, 21115:21116        |
+| edge (201)   | tcp 53, 80, 443, 8080, 21015:21064, 21070:21072, 21115:21116 and udp 53, 443, 21015:21064, 21070:21072, 21115:21116            |
 | bs (202)     | tcp 80, 8080 from the edge; udp 4433, 8443; tcp 7778 from `bs_game`                                                            |
 | kn (203)     | stopped 2026-12-15; `203.fw` kept tcp and udp 21015:21026, 21115:21116                                                         |
 | holy (205)   | tcp 8080 from the edge and amph                                                                                                |
